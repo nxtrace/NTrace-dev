@@ -21,6 +21,7 @@ var (
 		"DN42",
 		"disable-geoip",
 		"ipdb.one",
+		"InternetData",
 	}
 	defaults = map[string]any{
 		"protocol":          "icmp",
