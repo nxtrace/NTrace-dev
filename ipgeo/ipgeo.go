@@ -78,6 +78,8 @@ const (
 	SourceNamespaceChunzhen = "chunzhen"
 	// SourceNamespaceIPDBOne identifies the IPDB.One provider.
 	SourceNamespaceIPDBOne = "ipdb.one"
+	// SourceNamespaceInternetData identifies the InternetData provider.
+	SourceNamespaceInternetData = "internetdata"
 	// SourceNamespaceDisableGeoIP identifies the no-op GeoIP provider.
 	SourceNamespaceDisableGeoIP = "disable-geoip"
 	// SourceNamespaceDN42 identifies the DN42 GeoFeed provider.
@@ -182,6 +184,8 @@ func sourceDescriptor(s string) SourceDescriptor {
 		return staticSourceDescriptor(disableGeoIP, SourceNamespaceDisableGeoIP)
 	case "IPDB.ONE":
 		return staticSourceDescriptor(IPDBOne, SourceNamespaceIPDBOne)
+	case "INTERNETDATA":
+		return staticSourceDescriptor(InternetData, SourceNamespaceInternetData)
 	default:
 		return nextTraceAPISourceDescriptor()
 	}

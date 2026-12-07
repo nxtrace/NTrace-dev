@@ -811,7 +811,7 @@ In MTR mode (`--mtr`, `-r`, `-w`, including `--raw`), `-i/--ttl-time` sets the *
 >
 > Note: `--mtr` cannot be used together with `--traceroute`, `--table`, `--classic`, `--output`, `--output-default`, `--route-path`, `--from`, `--fast-trace`, `--file`, or `--deploy`.
 
-#### `NextTrace` supports users to select their own IP API (currently supports: `NextTrace-API`, `IP.SB`, `IPInfo`, `IPInsight`, `IPAPI.com`, `IPInfoLocal`, `IPDB.One`, `CHUNZHEN`, `DN42`)
+#### `NextTrace` supports users to select their own IP API (currently supports: `NextTrace-API`, `IP.SB`, `IPInfo`, `IPInsight`, `IPAPI.com`, `IPInfoLocal`, `IPDB.One`, `InternetData`, `CHUNZHEN`, `DN42`)
 
 ##### LeoMoeAPI name migration
 
@@ -937,6 +937,7 @@ NextTrace currently reads the following environment variables. For `NEXTTRACE_*`
 | `NEXTTRACE_CHUNZHENURL` | `http://127.0.0.1:2060` | Base URL of the Chunzhen lookup service. |
 | `NEXTTRACE_IPINFO_TOKEN` | unset | Token for the `IPInfo` provider. |
 | `NEXTTRACE_IPINSIGHT_TOKEN` | unset | Token for the `IPInsight` provider. |
+| `NEXTTRACE_INTERNETDATA_TOKEN` | unset | Optional key for the `InternetData` provider, which answers country and AS without one and adds region, city and coordinates on a paid key ([terms](https://internetdata.io/terms), [privacy](https://internetdata.io/privacy)). |
 | `NEXTTRACE_IPAPI_BASE` | provider built-in URL | Override the base URL used by compatible IP API clients in the current implementation (`IPInfo`, `IPInsight`, `ip-api.com`). |
 | `IPDBONE_BASE_URL` | `https://api.ipdb.one` | Override the IPDB.One API base URL. |
 | `IPDBONE_API_ID` | unset | IPDB.One API ID. |
@@ -968,7 +969,7 @@ usage: nexttrace [-h|--help] [-4|--ipv4] [-6|--ipv6] [-T|--tcp] [-U|--udp]
                  [--mtu] [-F|--fast-trace] [-p|--port <integer>] [-q|--queries
                  <integer>] [--max-attempts <integer>] [--parallel-requests
                  <integer>] [-m|--max-hops <integer>] [-d|--data-provider
-                 (IP.SB|ip.sb|IPInfo|ipinfo|IPInsight|ipinsight|IPAPI.com|ip-api.com|IPInfoLocal|ipinfolocal|chunzhen|NextTrace-API|ipdb.one|disable-geoip|DN42|dn42)]
+                 (IP.SB|ip.sb|IPInfo|ipinfo|IPInsight|ipinsight|IPAPI.com|ip-api.com|IPInfoLocal|ipinfolocal|chunzhen|NextTrace-API|ipdb.one|InternetData|internetdata|disable-geoip|DN42|dn42)]
                  [--pow-provider (api.nxtrace.org|sakura)] [-n|--no-rdns]
                  [-a|--always-rdns] [-k|--traceroute] [-P|--route-path]
                  [-o|--output "<value>"] [-O|--output-default] [--no-stop-reason] [--table]
@@ -1019,8 +1020,8 @@ Arguments:
   -d  --data-provider                Choose IP Geographic Data Provider
                                      [NextTrace-API, IP.SB, IPInfo, IPInsight,
                                      IP-API.com, IPInfoLocal, ipdb.one,
-                                     chunzhen, disable-geoip, DN42]. Default:
-                                     NextTrace-API
+                                     InternetData, chunzhen, disable-geoip,
+                                     DN42]. Default: NextTrace-API
       --pow-provider                 Choose PoW Provider for NextTrace API v3
                                      [api.nxtrace.org, sakura] For China
                                      mainland users, please use sakura.
