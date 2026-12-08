@@ -39,6 +39,9 @@ func InternetData(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoDat
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("internetdata: HTTP %d: %s", resp.StatusCode, gjson.GetBytes(body, "error").String())
 	}
+	if !gjson.ValidBytes(body) {
+		return nil, fmt.Errorf("internetdata: invalid JSON response")
+	}
 
 	res := gjson.ParseBytes(body)
 	asn := res.Get("asn")

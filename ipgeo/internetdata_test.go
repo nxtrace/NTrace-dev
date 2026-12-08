@@ -72,3 +72,13 @@ func TestInternetDataErrorStatus(t *testing.T) {
 		t.Fatal("InternetData() error = nil, want the 401")
 	}
 }
+
+func TestInternetDataNonJSONSuccess(t *testing.T) {
+	withInternetDataServer(t, "", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<html><body>upstream error</body></html>`))
+	})
+
+	if _, err := InternetData("1.1.1.1", 2*time.Second, "en", false); err == nil {
+		t.Fatal("InternetData() error = nil, want an error for a 200 that is not JSON")
+	}
+}
