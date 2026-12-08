@@ -803,7 +803,7 @@ raw stdout 契约仍严格保持 12 列。无限运行的 MTR 中，unreachable 
 >
 > 注意：`--mtr` 不可与 `--traceroute`、`--table`、`--classic`、`--output`、`--output-default`、`--route-path`、`--from`、`--fast-trace`、`--file`、`--deploy` 同时使用。
 
-#### `NextTrace`支持用户自主选择 IP 数据库（目前支持：`NextTrace-API`, `IP.SB`, `IPInfo`, `IPInsight`, `IPAPI.com`, `IPInfoLocal`, `IPDB.One`, `CHUNZHEN`, `DN42`）
+#### `NextTrace`支持用户自主选择 IP 数据库（目前支持：`NextTrace-API`, `IP.SB`, `IPInfo`, `IPInsight`, `IPAPI.com`, `IPInfoLocal`, `IPDB.One`, `InternetData`, `CHUNZHEN`, `DN42`）
 
 ##### LeoMoeAPI 名称迁移
 
@@ -913,6 +913,7 @@ NextTrace 当前会读取下列环境变量。对于 `NEXTTRACE_*` 布尔开关�
 | `NEXTTRACE_CHUNZHENURL` | `http://127.0.0.1:2060` | 纯真 IP 查询服务的基础 URL。 |
 | `NEXTTRACE_IPINFO_TOKEN` | 未设置 | `IPInfo` 数据源使用的 token。 |
 | `NEXTTRACE_IPINSIGHT_TOKEN` | 未设置 | `IPInsight` 数据源使用的 token。 |
+| `NEXTTRACE_INTERNETDATA_TOKEN` | 未设置 | `InternetData` 数据源的可选 key：不设置时返回国家和 AS，付费 key 另返回地区、城市和坐标（[条款](https://internetdata.io/terms)、[隐私](https://internetdata.io/privacy)）。 |
 | `NEXTTRACE_IPAPI_BASE` | 各 provider 内置地址 | 覆盖当前实现里兼容 HTTP 接口的数据源基础地址（`IPInfo`、`IPInsight`、`ip-api.com`）。 |
 | `IPDBONE_BASE_URL` | `https://api.ipdb.one` | 覆盖 IPDB.One API 基础地址。 |
 | `IPDBONE_API_ID` | 未设置 | IPDB.One API ID。 |
@@ -944,7 +945,7 @@ usage: nexttrace [-h|--help] [-4|--ipv4] [-6|--ipv6] [-T|--tcp] [-U|--udp]
                  [--mtu] [-F|--fast-trace] [-p|--port <integer>] [-q|--queries
                  <integer>] [--max-attempts <integer>] [--parallel-requests
                  <integer>] [-m|--max-hops <integer>] [-d|--data-provider
-                 (IP.SB|ip.sb|IPInfo|ipinfo|IPInsight|ipinsight|IPAPI.com|ip-api.com|IPInfoLocal|ipinfolocal|chunzhen|NextTrace-API|ipdb.one|disable-geoip|DN42|dn42)]
+                 (IP.SB|ip.sb|IPInfo|ipinfo|IPInsight|ipinsight|IPAPI.com|ip-api.com|IPInfoLocal|ipinfolocal|chunzhen|NextTrace-API|ipdb.one|InternetData|internetdata|disable-geoip|DN42|dn42)]
                  [--pow-provider (api.nxtrace.org|sakura)] [-n|--no-rdns]
                  [-a|--always-rdns] [-k|--traceroute] [-P|--route-path]
                  [-o|--output "<value>"] [-O|--output-default] [--no-stop-reason] [--table]
@@ -995,8 +996,8 @@ Arguments:
   -d  --data-provider                Choose IP Geographic Data Provider
                                      [NextTrace-API, IP.SB, IPInfo, IPInsight,
                                      IP-API.com, IPInfoLocal, ipdb.one,
-                                     chunzhen, disable-geoip, DN42]. Default:
-                                     NextTrace-API
+                                     InternetData, chunzhen, disable-geoip,
+                                     DN42]. Default: NextTrace-API
       --pow-provider                 Choose PoW Provider for NextTrace API v3
                                      [api.nxtrace.org, sakura] For China
                                      mainland users, please use sakura.
