@@ -3,17 +3,39 @@ package printer
 import (
 	"fmt"
 	"io"
+	"net"
+	"slices"
 	"strings"
 
 	"github.com/fatih/color"
 
 	"github.com/nxtrace/NTrace-core/trace"
+	"github.com/nxtrace/NTrace-core/util"
 )
 
 type traceStopLine struct {
 	status    string
 	responses string
 	suffix    string
+}
+
+// MaskTraceStopDestination applies the destination privacy setting to a display copy.
+func MaskTraceStopDestination(reason *trace.StopReason, dstIP net.IP) *trace.StopReason {
+	if !util.EnableHidDstIP || reason == nil || len(reason.Responses) == 0 || dstIP == nil {
+		return reason
+	}
+	dst := dstIP.String()
+	masked := util.HideIPPart(dst)
+	display := *reason
+	display.Responses = slices.Clone(reason.Responses)
+	for i, response := range display.Responses {
+		if response == dst {
+			display.Responses[i] = masked
+		} else if detail, ok := strings.CutSuffix(response, " from "+dst); ok {
+			display.Responses[i] = detail + " from " + masked
+		}
+	}
+	return &display
 }
 
 func formatTraceStopResponses(reason *trace.StopReason) string {

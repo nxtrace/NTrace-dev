@@ -282,11 +282,14 @@ func TestFileTraceWritesStopReasonForEveryTarget(t *testing.T) {
 	previousTraceroute := fastTraceTracerouteFn
 	previousOutput := color.Output
 	previousNoColor := color.NoColor
+	previousHideDst := util.EnableHidDstIP
 	t.Cleanup(func() {
 		fastTraceTracerouteFn = previousTraceroute
 		color.Output = previousOutput
 		color.NoColor = previousNoColor
+		util.EnableHidDstIP = previousHideDst
 	})
+	util.EnableHidDstIP = true
 
 	for _, hidden := range []bool{false, true} {
 		name := "visible"
@@ -295,8 +298,8 @@ func TestFileTraceWritesStopReasonForEveryTarget(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			reasons := []*trace.StopReason{
-				{Hop: 2, Reason: trace.StopReasonDestination, Responses: []string{"ICMP Echo Reply"}},
-				{Hop: 4, Reason: trace.StopReasonUnreachable, Responses: []string{"ICMP Host Unreachable"}, Markers: []string{"!H"}},
+				{Hop: 2, Reason: trace.StopReasonDestination, Responses: []string{"ICMP Echo Reply from 192.0.2.1"}},
+				{Hop: 4, Reason: trace.StopReasonUnreachable, Responses: []string{"ICMP Host Unreachable from 2001:db8::1", "ICMP Host Unreachable from 2001:db8::10"}, Markers: []string{"!H"}},
 				{Hop: 30, Reason: trace.StopReasonMaxHops},
 			}
 			var calls int
@@ -349,10 +352,10 @@ func TestFileTraceWritesStopReasonForEveryTarget(t *testing.T) {
 			if hidden {
 				return
 			}
-			first := strings.Index(string(fileOutput), "Destination Reached at Hop 2")
-			second := strings.Index(string(fileOutput), "No Continuing Route Observed at Hop 4")
+			first := strings.Index(string(fileOutput), "Destination Reached at Hop 2 (ICMP Echo Reply from 192.0.0.0/16)")
+			second := strings.Index(string(fileOutput), "No Continuing Route Observed at Hop 4 (ICMP Host Unreachable from 2001:db8::/32, ICMP Host Unreachable from 2001:db8::10 (!H))")
 			if first < 0 || second < 0 || first >= second {
-				t.Fatalf("file stop reasons out of order: %q", fileOutput)
+				t.Fatalf("file stop reasons missing, unmasked, or out of order: %q", fileOutput)
 			}
 		})
 	}

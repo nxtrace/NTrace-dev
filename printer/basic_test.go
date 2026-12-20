@@ -9,6 +9,7 @@ import (
 
 	"github.com/nxtrace/NTrace-core/ipgeo"
 	"github.com/nxtrace/NTrace-core/trace"
+	"github.com/nxtrace/NTrace-core/util"
 )
 
 func TestApplyLangSettingRecognizesNextTraceAPIProviderAliases(t *testing.T) {
@@ -58,5 +59,30 @@ func TestPrintTraceRouteNavCanonicalizesLegacyNextTraceAPIProvider(t *testing.T)
 	}
 	if strings.Contains(strings.ToUpper(string(output)), "LEOMOE") {
 		t.Fatalf("output leaks legacy provider name: %q", output)
+	}
+}
+
+func TestPrintTraceRouteNavHidesSourceIP(t *testing.T) {
+	previousSrc, previousDst := util.EnableHidSrcIP, util.EnableHidDstIP
+	t.Cleanup(func() {
+		util.EnableHidSrcIP, util.EnableHidDstIP = previousSrc, previousDst
+	})
+	util.EnableHidDstIP = true
+
+	for _, tt := range []struct {
+		hideSource bool
+		prefix     string
+	}{
+		{false, "10.99.4.14 ->"},
+		{true, "To"},
+	} {
+		util.EnableHidSrcIP = tt.hideSource
+		output := captureStdout(t, func() {
+			PrintTraceRouteNav(net.ParseIP("185.194.54.52"), "example.com", "disable-geoip", 30, 28, "10.99.4.14", "icmp")
+		})
+		want := tt.prefix + " 185.194.0.0/16, 30 hops max, 28 byte packets, ICMP mode\n"
+		if !strings.HasSuffix(output, "\n"+want) {
+			t.Fatalf("header with source hiding set to %t = %q, want %q", tt.hideSource, output, want)
+		}
 	}
 }

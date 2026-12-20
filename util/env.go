@@ -10,6 +10,7 @@ import (
 var (
 	DisableMPLS     = GetEnvBool("NEXTTRACE_DISABLEMPLS", false)
 	EnableHidDstIP  = GetEnvBool("NEXTTRACE_ENABLEHIDDENDSTIP", false)
+	EnableHidSrcIP  = GetEnvBool("NEXTTRACE_ENABLEHIDDENSRCIP", false)
 	EnvDevMode      = GetEnvBool("NEXTTRACE_DEVMODE", false)
 	EnvRandomPort   = GetEnvBool("NEXTTRACE_RANDOMPORT", false)
 	Uninterrupted   = GetEnvBool("NEXTTRACE_UNINTERRUPTED", false)
