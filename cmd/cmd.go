@@ -1355,7 +1355,7 @@ func finalizeTraceResult(cfg trace.Config, res *trace.Result, outputPlan *traceO
 	if routePath {
 		reporter.NewWithConfig(res, cfg.DstIP.String(), cfg).Print()
 	}
-	if err := outputPlan.printStopReason(res.StopReason); err != nil {
+	if err := outputPlan.printStopReason(printer.MaskTraceStopDestination(res.StopReason, cfg.DstIP)); err != nil {
 		log.Printf("print trace stop reason: %v", err)
 	}
 

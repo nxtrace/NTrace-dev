@@ -61,7 +61,9 @@ func sponsor() {
 func PrintTraceRouteNav(ip net.IP, domain string, dataOrigin string, maxHops int, packetSize int, srcAddr string, mode string) {
 	dataOrigin = ipgeo.CanonicalizeNextTraceAPIProvider(dataOrigin)
 	fmt.Println("IP Geo Data Provider: " + dataOrigin)
-	if srcAddr == "" {
+	if util.EnableHidSrcIP {
+		srcAddr = "To"
+	} else if srcAddr == "" {
 		srcAddr = "traceroute to"
 	} else {
 		srcAddr += " ->"

@@ -381,7 +381,7 @@ func runFastTraceOnce(method trace.Method, conf trace.Config, outputPlan *fastTr
 		log.Println("fast trace returned no result")
 		return false
 	}
-	if err := outputPlan.printStopReason(res.StopReason); err != nil {
+	if err := outputPlan.printStopReason(printer.MaskTraceStopDestination(res.StopReason, conf.DstIP)); err != nil {
 		log.Printf("fast trace stop reason write failed: %v", err)
 	}
 	return true

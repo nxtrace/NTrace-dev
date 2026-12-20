@@ -804,16 +804,19 @@ func TestTraceOutputFileWritesPlainStopReason(t *testing.T) {
 	t.Setenv("TERM", "xterm-256color")
 	previousOutput := color.Output
 	previousNoColor := color.NoColor
+	previousHideDst := util.EnableHidDstIP
 	defer func() {
 		color.Output = previousOutput
 		color.NoColor = previousNoColor
+		util.EnableHidDstIP = previousHideDst
 	}()
 
 	var terminal bytes.Buffer
 	color.Output = &terminal
 	color.NoColor = false
+	util.EnableHidDstIP = true
 	path := filepath.Join(t.TempDir(), "trace.log")
-	conf := trace.Config{}
+	conf := trace.Config{DstIP: net.ParseIP("185.194.54.52")}
 	plan, err := configureTracePrinters(&conf, traceOutputFile, path, false)
 	if err != nil {
 		t.Fatalf("configureTracePrinters() error = %v", err)
@@ -825,9 +828,11 @@ func TestTraceOutputFileWritesPlainStopReason(t *testing.T) {
 	if !strings.Contains(terminal.String(), "\x1b[") {
 		t.Fatalf("terminal hop output is not styled: %q", terminal.String())
 	}
-	reason := &trace.StopReason{Hop: 5, Reason: trace.StopReasonDestination, Responses: []string{"ICMP Echo Reply"}}
-	if err := plan.printStopReason(reason); err != nil {
-		t.Fatalf("printStopReason() error = %v", err)
+	const response = "ICMP Echo Reply from 185.194.54.52"
+	reason := &trace.StopReason{Hop: 5, Reason: trace.StopReasonDestination, Responses: []string{response}}
+	finalizeTraceResult(conf, &trace.Result{StopReason: reason}, plan, false, false, true, "disable-geoip")
+	if reason.Responses[0] != response {
+		t.Fatalf("stop response was modified: %q", reason.Responses[0])
 	}
 	if err := plan.close(); err != nil {
 		t.Fatalf("close() error = %v", err)
@@ -840,15 +845,15 @@ func TestTraceOutputFileWritesPlainStopReason(t *testing.T) {
 	if !strings.Contains(string(got), "1   *\n") {
 		t.Fatalf("output file missing plain hop output: %q", got)
 	}
-	wantStop := "Trace Stopped: Destination Reached at Hop 5 (ICMP Echo Reply)\n"
+	wantStop := "Trace Stopped: Destination Reached at Hop 5 (ICMP Echo Reply from 185.194.0.0/16)\n"
 	if !strings.Contains(string(got), wantStop) {
 		t.Fatalf("output file = %q, want stop line %q", got, wantStop)
 	}
 	if bytes.Contains(got, []byte("\x1b[")) {
 		t.Fatalf("output file contains ANSI escapes: %q", got)
 	}
-	if !strings.Contains(terminal.String(), "Trace Stopped:") {
-		t.Fatalf("terminal missing stop reason: %q", terminal.String())
+	if !strings.Contains(terminal.String(), "ICMP Echo Reply from 185.194.0.0/16") || strings.Contains(terminal.String(), "185.194.54.52") {
+		t.Fatalf("terminal stop reason did not mask destination: %q", terminal.String())
 	}
 	if !strings.Contains(terminal.String(), "\x1b[") {
 		t.Fatalf("terminal stop reason is not styled: %q", terminal.String())
