@@ -30,7 +30,7 @@ require (
 	github.com/tidwall/gjson v1.21.3
 	github.com/tsosunchia/powclient v0.4.0
 	github.com/xjasonlyu/windivert-go v0.0.0-20201010013527-4239d0afa76f
-	golang.org/x/mod v0.43.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/net v0.63.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
