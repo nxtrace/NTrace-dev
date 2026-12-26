@@ -46,6 +46,10 @@ func maybeRunSpeedModeWithAvailability(enabled bool, rawArgs []string, stdout, s
 	if !containsSpeedFlag(rawArgs) {
 		return false, 0
 	}
+	if containsStandalonePingFlag(rawArgs) {
+		_, _ = fmt.Fprintln(stderr, "--icmp-unprivileged cannot be combined with --speed")
+		return true, 2
+	}
 	if !enabled {
 		_, _ = fmt.Fprintf(stderr, "--speed is not available in %s; please use the full nexttrace build\n", appBinName)
 		return true, 1

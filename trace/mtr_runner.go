@@ -148,7 +148,7 @@ func runMTRPerHop(ctx context.Context, method Method, baseConfig Config, opts MT
 	var prober mtrTTLProber
 
 	if method == ICMPTrace {
-		engine, err := newMTRICMPEngine(baseConfig)
+		engine, err := newMTRICMPProber(baseConfig)
 		if err != nil {
 			return fmt.Errorf("mtr: %w", err)
 		}
@@ -231,7 +231,8 @@ func runMTRRoundBased(ctx context.Context, method Method, baseConfig Config, opt
 
 	agg := NewMTRAggregator()
 
-	if method == ICMPTrace {
+	// The legacy round runs the same ICMP tracer as a standalone trace.
+	if method == ICMPTrace && !baseConfig.ICMPUnprivileged {
 		engine, err := newMTRICMPEngine(baseConfig)
 		if err != nil {
 			return fmt.Errorf("mtr: %w", err)

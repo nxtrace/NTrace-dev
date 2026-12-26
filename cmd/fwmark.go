@@ -1,7 +1,10 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
+	"net"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -34,20 +37,39 @@ func parseFWMark(value string, explicit bool) (uint32, error) {
 }
 
 func containsFWMarkFlag(args []string) bool {
+	return firstProbeFlag(args, "--fwmark") != ""
+}
+
+// Standalone parsers have their own short options. In particular, DNS -d
+// takes no value, unlike the main parser's -d/--data-provider.
+func containsStandalonePingFlag(args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		name, _, _ := strings.Cut(arg, "=")
+		if name == "--icmp-unprivileged" {
+			return true
+		}
+	}
+	return false
+}
+
+func firstProbeFlag(args []string, flags ...string) string {
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
 			break
 		}
 		name, _, inline := strings.Cut(arg, "=")
-		if name == "--fwmark" {
-			return true
+		if slices.Contains(flags, name) {
+			return name
 		}
 		if strings.HasPrefix(arg, "-") && !inline && doctorValueOption(strings.TrimLeft(name, "-")) {
 			i++
 		}
 	}
-	return false
+	return ""
 }
 
 func validateFWMarkMode(explicit bool, unsupported map[string]bool) error {
@@ -65,7 +87,15 @@ func validateFWMarkMode(explicit bool, unsupported map[string]bool) error {
 	return nil
 }
 
+var errInvalidPingSource = errors.New("--source must be a usable IP address matching the target family")
+
 func resolveCLIProbeSource(method trace.Method, cfg trace.Config) (trace.Config, error) {
+	if src := strings.TrimSpace(cfg.SrcAddr); cfg.ICMPUnprivileged && src != "" {
+		ip := net.ParseIP(src)
+		if ip == nil || ip.IsUnspecified() || (ip.To4() == nil) != (cfg.DstIP.To4() == nil) {
+			return cfg, errInvalidPingSource
+		}
+	}
 	// Resolve policy-routed sources before the legacy UDP fallback. In particular,
 	// a nonzero TOS may select a different Linux route and source without a mark.
 	normalized, err := trace.NormalizeExplicitSourceConfig(method, cfg)
@@ -75,6 +105,9 @@ func resolveCLIProbeSource(method trace.Method, cfg trace.Config) (trace.Config,
 	src, _, err := trace.ResolveConfiguredSrcAddr(normalized.DstIP, normalized.SrcAddr, normalized.SourceDevice)
 	if err != nil {
 		return cfg, err
+	}
+	if cfg.ICMPUnprivileged && src == "" {
+		return cfg, fmt.Errorf("cannot determine local IP for ICMP ping to %s", cfg.DstIP)
 	}
 	normalized.SrcAddr = src
 	return normalized, nil

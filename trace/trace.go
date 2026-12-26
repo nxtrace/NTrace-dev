@@ -32,6 +32,7 @@ type Config struct {
 	Context          context.Context
 	OSType           int
 	ICMPMode         int
+	ICMPUnprivileged bool
 	SrcAddr          string
 	SrcPort          int
 	SourceDevice     string
@@ -349,7 +350,7 @@ func Traceroute(method Method, config Config) (*Result, error) {
 	}
 
 	result, err := tracer.Execute()
-	if err != nil && errors.Is(err, syscall.EPERM) {
+	if !config.ICMPUnprivileged && err != nil && errors.Is(err, syscall.EPERM) {
 		err = fmt.Errorf("%w，请使用 root 权限运行", err)
 	}
 	waitForPendingGeoData(config.Context, result)
