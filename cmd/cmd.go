@@ -1431,6 +1431,13 @@ func validateParsedPingSocketFlags(parser *argparse.Parser, target string) error
 	return nil
 }
 
+func validatePingHopRange(enabled bool, first, maxHops int) error {
+	if enabled && (first < 1 || maxHops > 255 || first > maxHops) {
+		return errors.New("--icmp-unprivileged requires 1 <= --first <= --max-hops <= 255")
+	}
+	return nil
+}
+
 func Execute() {
 	pingRequested := firstProbeFlag(os.Args[1:], "--icmp-unprivileged") != ""
 	if pingRequested {
@@ -1560,15 +1567,9 @@ func Execute() {
 		fmt.Fprintln(os.Stderr, "--dot-server:", err)
 		os.Exit(2)
 	}
-	if *unprivileged {
-		if !pingRequested {
-			fmt.Fprintln(os.Stderr, "unexpected --icmp-unprivileged outside probe options")
-			os.Exit(2)
-		}
-		if *beginHop < 1 || *maxHops > 255 || *beginHop > *maxHops {
-			fmt.Fprintln(os.Stderr, "--icmp-unprivileged requires 1 <= --first <= --max-hops <= 255")
-			os.Exit(2)
-		}
+	if *unprivileged && !pingRequested {
+		fmt.Fprintln(os.Stderr, "unexpected --icmp-unprivileged outside probe options")
+		os.Exit(2)
 	}
 	fwmarkSet := parsedFlag(parser, "fwmark")
 	mark, markErr := parseFWMark(*fwmark, fwmarkSet)
@@ -1701,6 +1702,10 @@ func Execute() {
 			code = runMTRRecordedCLI(opts, mtrModes, *showIPs, *ipInfoMode, *mtrFlags.columns, mtrColumns)
 		}
 		os.Exit(code)
+	}
+	if err := validatePingHopRange(*unprivileged, *beginHop, *maxHops); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
 	rootCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

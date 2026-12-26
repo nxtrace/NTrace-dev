@@ -231,6 +231,9 @@ func normalizeMTRJSONOptions(opts *mtrJSONOptions, stderr io.Writer) error {
 	if cfg.Timeout <= 0 {
 		return errors.New("--timeout must be greater than zero")
 	}
+	if err := validatePingHopRange(cfg.ICMPUnprivileged, cfg.BeginHop, cfg.MaxHops); err != nil {
+		return err
+	}
 	if cfg.BeginHop <= 0 {
 		cfg.BeginHop = 1
 	}

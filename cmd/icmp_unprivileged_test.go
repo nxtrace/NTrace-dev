@@ -69,6 +69,7 @@ func TestPingSocketMTRSourceValidation(t *testing.T) {
 		opts := testMTRJSONOptions()
 		opts.Target = "127.0.0.1"
 		opts.Config.ICMPUnprivileged = true
+		opts.Config.BeginHop = 1
 		opts.Config.SrcAddr = src
 		opts.Config.TOS = 184
 		var out, diag bytes.Buffer
@@ -77,6 +78,23 @@ func TestPingSocketMTRSourceValidation(t *testing.T) {
 		var failure struct{ Stage string }
 		if code != 2 || len(events) != 2 || json.Unmarshal(events[1]["error"], &failure) != nil || failure.Stage != "validation" {
 			t.Fatalf("source=%q exit=%d stdout=%s stderr=%s", src, code, out.String(), diag.String())
+		}
+	}
+}
+
+func TestPingSocketMTRHopValidation(t *testing.T) {
+	for _, hops := range [][2]int{{0, 4}, {1, 256}, {5, 4}} {
+		opts := testMTRJSONOptions()
+		opts.Target = "127.0.0.1"
+		opts.Config.ICMPUnprivileged = true
+		opts.Config.BeginHop, opts.Config.MaxHops = hops[0], hops[1]
+		var out, diag bytes.Buffer
+		code := runMTRJSON(t.Context(), opts, &out, &diag)
+		events := decodeMTRJSON(t, out.Bytes())
+		var failure struct{ Stage, Message string }
+		if code != 2 || len(events) != 2 || json.Unmarshal(events[1]["error"], &failure) != nil ||
+			failure.Stage != "validation" || !strings.Contains(failure.Message, "--first") {
+			t.Fatalf("hops=%v exit=%d stdout=%s stderr=%s", hops, code, out.String(), diag.String())
 		}
 	}
 }
