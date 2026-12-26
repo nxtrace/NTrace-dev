@@ -438,7 +438,9 @@ Use `nexttrace --icmp-unprivileged 1.1.1.1` or `ntr --icmp-unprivileged -r 2606:
 
 The process needs permission to open a Linux ping socket. Check its groups (`id -G`) against `net.ipv4.ping_group_range` in the current network namespace. No root or `CAP_NET_RAW` is required. The default backend is unchanged. Failure to open a ping socket stops the probe without fallback.
 
-Source address, device, TOS/Traffic Class and packet size retain their usual meanings. Use a source IP of the target family and hop limits from 1 to 255. TCP/UDP, port options, `--fwmark` (including zero), batch and remote probes, independent modes and deploy are unsupported. **This mode does not parse MPLS labels. Missing labels do not imply that the path has no MPLS.**
+Automatic source selection calls `connect` on a ping socket without sending packets. Sandboxes must allow this call. Passing a local address of the target family with `--source` skips the lookup. Probes still need permission to open, bind and send on ping sockets.
+
+Device, TOS/Traffic Class and packet size retain their usual meanings. Hop limits range from 1 to 255. TCP/UDP, port options, `--fwmark` (including zero), batch and remote probes, independent modes and deploy are unsupported. **This mode does not parse MPLS labels. Missing labels do not imply that the path has no MPLS.**
 
 ### Linux policy routing (`--fwmark`)
 

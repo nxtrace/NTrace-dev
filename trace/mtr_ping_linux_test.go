@@ -38,6 +38,22 @@ func TestPingZeroTOSUsesSessionSource(t *testing.T) {
 	}
 }
 
+func TestPingAutoSourceForwardsDeviceAndTOS(t *testing.T) {
+	cfg := Config{ICMPUnprivileged: true, DstIP: net.IPv4(127, 0, 0, 1), SourceDevice: "lo", TOS: 184}
+	previous := queryPingSource
+	t.Cleanup(func() { queryPingSource = previous })
+	queryPingSource = func(dst net.IP, device string, tos int) (string, error) {
+		if !dst.Equal(cfg.DstIP) || device != cfg.SourceDevice || tos != cfg.TOS {
+			t.Fatalf("ping route arguments: dst=%s device=%q tos=%d", dst, device, tos)
+		}
+		return "127.0.0.2", nil
+	}
+	got, err := NormalizeExplicitSourceConfig(ICMPTrace, cfg)
+	if err != nil || got.SrcAddr != "127.0.0.2" {
+		t.Fatalf("automatic ping source = %q, err=%v", got.SrcAddr, err)
+	}
+}
+
 func TestMTRPingSequenceWrapAndCancellation(t *testing.T) {
 	ip := net.IPv4(127, 0, 0, 1)
 	engine, err := newMTRICMPProber(Config{ICMPUnprivileged: true, SrcAddr: ip.String(), DstIP: ip, Timeout: time.Second})
