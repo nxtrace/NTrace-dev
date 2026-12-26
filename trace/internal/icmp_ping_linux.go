@@ -28,6 +28,39 @@ type pingProbe struct {
 	seq  uint16
 }
 
+// PingSource asks the kernel to select a source using the same protocol,
+// device and traffic class as the probes. Datagram connect sends no Echo.
+func PingSource(dst net.IP, device string, tos int) (string, error) {
+	version, src := 4, net.IPv4zero
+	if dst.To4() == nil {
+		version, src = 6, net.IPv6unspecified
+	}
+	spec := NewICMPSpec(version, 0, 0, src, dst)
+	spec.SourceDevice = device
+	p := pingProbe{spec: spec}
+	f, err := p.open(1, tos)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }()
+	fd := int(f.Fd())
+	if err := unix.Connect(fd, p.dst); err != nil {
+		return "", fmt.Errorf("connect ping socket to %s: %w", dst, err)
+	}
+	local, err := unix.Getsockname(fd)
+	if err != nil {
+		return "", fmt.Errorf("read ping socket source: %w", err)
+	}
+	switch a := local.(type) {
+	case *unix.SockaddrInet4:
+		return net.IP(a.Addr[:]).String(), nil
+	case *unix.SockaddrInet6:
+		return net.IP(a.Addr[:]).String(), nil
+	default:
+		return "", fmt.Errorf("unexpected ping socket address %T", local)
+	}
+}
+
 func (s *ICMPSpec) Ping(ctx context.Context, seq uint16, ttl, tos, size int, timeout time.Duration) (ReceivedMessage, time.Duration, error) {
 	if err := ctx.Err(); err != nil {
 		return ReceivedMessage{}, 0, err
@@ -59,7 +92,7 @@ func (s *ICMPSpec) Ping(ctx context.Context, seq uint16, ttl, tos, size int, tim
 	}
 	deadline := start.Add(timeout)
 	if err := f.SetReadDeadline(deadline); err != nil {
-		return ReceivedMessage{}, 0, err
+		return ReceivedMessage{}, 0, &InitializationError{Err: err}
 	}
 	msg, err := p.wait(ctx, raw, deadline)
 	if err != nil {

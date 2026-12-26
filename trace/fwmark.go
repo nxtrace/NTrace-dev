@@ -52,6 +52,9 @@ func PrepareProbeSourceConfig(method Method, cfg Config) (Config, error) {
 	if cfg.SrcAddr == "" {
 		src, err := resolveProbeRouteSource(method, cfg)
 		if err != nil {
+			if cfg.ICMPUnprivileged {
+				return cfg, wrapProbeSetupError(fmt.Errorf("select ICMP ping source: %w", err))
+			}
 			conditions := fmt.Sprintf("TOS %#x", cfg.TOS)
 			if cfg.FWMarkSet {
 				conditions += fmt.Sprintf(", fwmark %#x", cfg.FWMark)

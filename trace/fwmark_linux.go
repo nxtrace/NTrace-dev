@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nxtrace/NTrace-core/internal/routeprobe"
+	"github.com/nxtrace/NTrace-core/trace/internal"
 )
 
 var queryProbeRoute = routeprobe.Query
@@ -16,6 +17,12 @@ func resolveProbeRouteSource(method Method, cfg Config) (string, error) {
 	ctx := cfg.Context
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if cfg.ICMPUnprivileged {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		return internal.PingSource(cfg.DstIP, cfg.SourceDevice, cfg.TOS)
 	}
 	timeout := cfg.Timeout
 	if timeout <= 0 {

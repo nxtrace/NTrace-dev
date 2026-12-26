@@ -15,28 +15,26 @@ import (
 )
 
 func TestPingZeroTOSUsesSessionSource(t *testing.T) {
-	cfg := Config{ICMPUnprivileged: true, DstIP: net.ParseIP("192.0.2.9"), SourceDevice: "lo"}
-	calls := 0
-	stubProbeRoute(t, func(ctx context.Context, req routeprobe.Request) (routeprobe.Route, error) {
-		calls++
-		if req.Method != "icmp" || req.TOS != 0 || req.SourceDevice != "lo" || !req.DstIP.Equal(cfg.DstIP) {
-			t.Fatalf("wrong route request: %+v", req)
-		}
-		return routeprobe.Route{Source: "192.0.2.1"}, nil
+	stubProbeRoute(t, func(context.Context, routeprobe.Request) (routeprobe.Route, error) {
+		return routeprobe.Route{}, errors.New("unexpected Netlink route query")
 	})
-	got, err := NormalizeExplicitSourceConfig(ICMPTrace, cfg)
-	if err != nil || got.SrcAddr != "192.0.2.1" || calls != 1 {
-		t.Fatalf("ICMP route source = %s, calls=%d, err=%v", got.SrcAddr, calls, err)
-	}
-	cfg.SrcAddr = "192.0.2.2"
+	cfg := Config{ICMPUnprivileged: true, DstIP: net.IPv4(127, 0, 0, 1), SrcAddr: "127.0.0.2", SourceDevice: "lo"}
 	engine, err := newMTRICMPProber(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = engine.Close() })
 	spec := engine.(*mtrPingProber).spec
-	if spec.SrcIP.String() != cfg.SrcAddr || spec.SourceDevice != cfg.SourceDevice || calls != 1 {
-		t.Fatalf("lost explicit source: %s, %s, calls=%d", spec.SrcIP, spec.SourceDevice, calls)
+	if spec.SrcIP.String() != cfg.SrcAddr || spec.SourceDevice != cfg.SourceDevice {
+		t.Fatalf("lost explicit source: %s, %s", spec.SrcIP, spec.SourceDevice)
+	}
+	cfg.SrcAddr, cfg.SourceDevice = "", ""
+	got, err := NormalizeExplicitSourceConfig(ICMPTrace, cfg)
+	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EPROTONOSUPPORT) {
+		t.Skipf("ping sockets unavailable: %v", err)
+	}
+	if err != nil || got.SrcAddr != "127.0.0.1" {
+		t.Fatalf("ICMP route source = %s, err=%v", got.SrcAddr, err)
 	}
 }
 
