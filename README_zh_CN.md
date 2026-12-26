@@ -430,6 +430,16 @@ TOS 适用于现有 traceroute、MTR、Fast Trace、文件目标和 Web/API/MCP 
 
 BSD、Android 提供相关原生接口，但未完成本次原生抓包验收；实际运行仍受探测所需权限与系统限制影响。Windows 的 WinDivert 发送路径目前仅编译于 amd64，不能将其支持结论套用于 Windows arm64。
 
+### Linux 非特权 ICMP（`--icmp-unprivileged`）
+
+示例：`nexttrace --icmp-unprivileged 1.1.1.1` 或 `ntr --icmp-unprivileged -r 2606:4700:4700::1111`。完整版和 Tiny 支持本地 IPv4/IPv6 ICMP traceroute 和 MTR，NTR 仅支持 MTR。
+
+普通用户需有权打开 Linux ping socket，可用 `id -G` 核对进程所属组与当前网络命名空间的 `net.ipv4.ping_group_range`。无需 root 或 `CAP_NET_RAW`。不传参数时默认后端不变，指定后打开失败会报错退出，不自动回退。
+
+自动选源需要沙箱允许对 ping socket 调用 `connect`，此步骤不发包。用 `--source` 指定与目标同族的本机地址可跳过选源，实际探测仍需具备打开、绑定和发送权限。
+
+网卡、TOS／流量类别和包长沿用原有语义，跳数范围为 1–255。不支持 TCP/UDP、端口参数、`--fwmark`（含零）、批量及远程探测、独立模式和部署服务。**此模式不解析 MPLS 标签；未显示不代表链路没有 MPLS。**
+
 ### Linux 策略路由（`--fwmark`）
 
 `--fwmark 256` 或 `--fwmark 0x100` 为本地 traceroute、MTR 探测 socket 设置 32 位标记，覆盖各适用构建的 ICMP/TCP/UDP 和 IPv4/IPv6。对应的 `ip rule` 和路由表由用户配置，NextTrace 不修改系统规则；没有匹配的分流规则时，路径可以保持不变。
@@ -942,9 +952,10 @@ NextTrace 当前会读取下列环境变量。对于 `NEXTTRACE_*` 布尔开关�
 
 ```shell
 usage: nexttrace [-h|--help] [-4|--ipv4] [-6|--ipv6] [-T|--tcp] [-U|--udp]
-                 [--mtu] [-F|--fast-trace] [-p|--port <integer>] [-q|--queries
-                 <integer>] [--max-attempts <integer>] [--parallel-requests
-                 <integer>] [-m|--max-hops <integer>] [-d|--data-provider
+                 [--mtu] [-F|--fast-trace] [-p|--port <integer>]
+                 [--icmp-unprivileged] [-q|--queries <integer>] [--max-attempts
+                 <integer>] [--parallel-requests <integer>] [-m|--max-hops
+                 <integer>] [-d|--data-provider
                  (IP.SB|ip.sb|IPInfo|ipinfo|IPInsight|ipinsight|IPAPI.com|ip-api.com|IPInfoLocal|ipinfolocal|chunzhen|NextTrace-API|ipdb.one|disable-geoip|DN42|dn42)]
                  [--pow-provider (api.nxtrace.org|sakura)] [-n|--no-rdns]
                  [-a|--always-rdns] [-k|--traceroute] [-P|--route-path]
@@ -977,6 +988,10 @@ Arguments:
   -F  --fast-trace                   One-Key Fast Trace to China ISPs
   -p  --port                         Set the destination port to use. With
                                      default of 80 for "tcp", 33494 for "udp"
+      --icmp-unprivileged            Use Linux ping sockets for local ICMP
+                                     probes. This mode does not parse MPLS
+                                     labels; missing labels do not imply that
+                                     the path has no MPLS.
   -q  --queries                      Traceroute: latency samples per hop
                                      (default 3). MTR: max probes per hop. 0 =
                                      unlimited in TUI/raw/JSON streams. JSON
