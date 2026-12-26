@@ -10,7 +10,35 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nxtrace/NTrace-core/internal/routeprobe"
 )
+
+func TestPingZeroTOSUsesSessionSource(t *testing.T) {
+	cfg := Config{ICMPUnprivileged: true, DstIP: net.ParseIP("192.0.2.9"), SourceDevice: "lo"}
+	calls := 0
+	stubProbeRoute(t, func(ctx context.Context, req routeprobe.Request) (routeprobe.Route, error) {
+		calls++
+		if req.Method != "icmp" || req.TOS != 0 || req.SourceDevice != "lo" || !req.DstIP.Equal(cfg.DstIP) {
+			t.Fatalf("wrong route request: %+v", req)
+		}
+		return routeprobe.Route{Source: "192.0.2.1"}, nil
+	})
+	got, err := NormalizeExplicitSourceConfig(ICMPTrace, cfg)
+	if err != nil || got.SrcAddr != "192.0.2.1" || calls != 1 {
+		t.Fatalf("ICMP route source = %s, calls=%d, err=%v", got.SrcAddr, calls, err)
+	}
+	cfg.SrcAddr = "192.0.2.2"
+	engine, err := newMTRICMPProber(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	spec := engine.(*mtrPingProber).spec
+	if spec.SrcIP.String() != cfg.SrcAddr || spec.SourceDevice != cfg.SourceDevice || calls != 1 {
+		t.Fatalf("lost explicit source: %s, %s, calls=%d", spec.SrcIP, spec.SourceDevice, calls)
+	}
+}
 
 func TestMTRPingSequenceWrapAndCancellation(t *testing.T) {
 	ip := net.IPv4(127, 0, 0, 1)
@@ -18,7 +46,7 @@ func TestMTRPingSequenceWrapAndCancellation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer engine.Close()
+	t.Cleanup(func() { _ = engine.Close() })
 	p := engine.(*mtrPingProber)
 	cause := errors.New("reset")
 	ctx, cancel := context.WithCancelCause(t.Context())
@@ -52,5 +80,20 @@ func TestMTRPingSequenceWrapAndCancellation(t *testing.T) {
 	wg.Wait()
 	if p.seq.Load() != 65537 {
 		t.Fatalf("probe counter did not cross wire sequence wrap: %d", p.seq.Load())
+	}
+}
+
+func TestMTRPingSendErrorIsNotInitialization(t *testing.T) {
+	engine, err := newMTRICMPProber(Config{ICMPUnprivileged: true, SrcAddr: "127.0.0.1", DstIP: net.IPv4(127, 0, 0, 1), PktSize: 65536})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = engine.Close() })
+	_, err = engine.ProbeTTL(t.Context(), 1)
+	if errors.Is(err, syscall.EACCES) || errors.Is(err, syscall.EPERM) || errors.Is(err, syscall.EPROTONOSUPPORT) {
+		t.Skipf("ping sockets unavailable: %v", err)
+	}
+	if !errors.Is(err, syscall.EMSGSIZE) || IsInitializationError(err) {
+		t.Fatalf("oversized ping lost its send error or aborted the session: %v", err)
 	}
 }

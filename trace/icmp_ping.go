@@ -4,11 +4,27 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"time"
 
 	"github.com/nxtrace/NTrace-core/trace/internal"
 )
+
+func validatePingBackend(method Method, cfg Config) error {
+	if !cfg.ICMPUnprivileged {
+		return nil
+	}
+	switch {
+	case method != ICMPTrace:
+		return wrapProbeSetupError(fmt.Errorf("--icmp-unprivileged requires ICMP, got %s", method))
+	case runtime.GOOS != "linux":
+		return wrapProbeSetupError(fmt.Errorf("--icmp-unprivileged requires Linux"))
+	case cfg.FWMarkSet:
+		return wrapProbeSetupError(fmt.Errorf("--icmp-unprivileged cannot be combined with --fwmark"))
+	}
+	return nil
+}
 
 // Both schedulers own the probe lifetime and concurrency limit. The socket
 // only belongs to this attempt, so the result needs no shared reply table.
@@ -18,7 +34,7 @@ func (cfg Config) ping(ctx context.Context, spec *internal.ICMPSpec, ttl int, se
 	if ctx.Err() != nil {
 		return internal.ReceivedMessage{}, 0, context.Cause(ctx)
 	}
-	return msg, rtt, wrapProbeSetupError(err)
+	return msg, rtt, err
 }
 
 func (r *Result) tracePing(ctx context.Context, spec *internal.ICMPSpec, cfg Config, final *atomic.Int32, ttl, attempt int, seq uint16) error {

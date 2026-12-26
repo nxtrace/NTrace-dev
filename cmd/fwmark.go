@@ -90,11 +90,14 @@ func validateFWMarkMode(explicit bool, unsupported map[string]bool) error {
 var errInvalidPingSource = errors.New("--source must be a usable IP address matching the target family")
 
 func resolveCLIProbeSource(method trace.Method, cfg trace.Config) (trace.Config, error) {
-	if src := strings.TrimSpace(cfg.SrcAddr); cfg.ICMPUnprivileged && src != "" {
-		ip := net.ParseIP(src)
-		if ip == nil || ip.IsUnspecified() || (ip.To4() == nil) != (cfg.DstIP.To4() == nil) {
-			return cfg, errInvalidPingSource
+	if cfg.ICMPUnprivileged {
+		if src := strings.TrimSpace(cfg.SrcAddr); src != "" {
+			ip := net.ParseIP(src)
+			if ip == nil || ip.IsUnspecified() || (ip.To4() == nil) != (cfg.DstIP.To4() == nil) {
+				return cfg, errInvalidPingSource
+			}
 		}
+		return trace.PrepareProbeSourceConfig(method, cfg)
 	}
 	// Resolve policy-routed sources before the legacy UDP fallback. In particular,
 	// a nonzero TOS may select a different Linux route and source without a mark.
@@ -105,9 +108,6 @@ func resolveCLIProbeSource(method trace.Method, cfg trace.Config) (trace.Config,
 	src, _, err := trace.ResolveConfiguredSrcAddr(normalized.DstIP, normalized.SrcAddr, normalized.SourceDevice)
 	if err != nil {
 		return cfg, err
-	}
-	if cfg.ICMPUnprivileged && src == "" {
-		return cfg, fmt.Errorf("cannot determine local IP for ICMP ping to %s", cfg.DstIP)
 	}
 	normalized.SrcAddr = src
 	return normalized, nil

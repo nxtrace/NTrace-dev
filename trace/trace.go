@@ -290,6 +290,9 @@ func deriveMaxAttempts(config *Config) {
 }
 
 func selectTracer(method Method, config Config) (Tracer, error) {
+	if err := validatePingBackend(method, config); err != nil {
+		return nil, err
+	}
 	isIPv4 := config.DstIP.To4() != nil
 	switch method {
 	case ICMPTrace:

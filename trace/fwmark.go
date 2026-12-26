@@ -25,13 +25,16 @@ func PrepareFWMarkConfig(method Method, cfg Config) (Config, error) {
 }
 
 func usesPolicyRouteSource(cfg Config) bool {
-	return cfg.FWMarkSet || (runtime.GOOS == "linux" && cfg.TOS != 0)
+	return cfg.ICMPUnprivileged || cfg.FWMarkSet || (runtime.GOOS == "linux" && cfg.TOS != 0)
 }
 
-// PrepareProbeSourceConfig resolves Linux TOS/marked sessions without the legacy
-// process-wide source cache. Source/device constraints stay local to the session.
+// PrepareProbeSourceConfig resolves Linux ping, TOS and marked sessions without
+// the process-wide source cache. Source/device constraints stay local to the session.
 // Other platforms retain their native source-selection behavior for TOS.
 func PrepareProbeSourceConfig(method Method, cfg Config) (Config, error) {
+	if err := validatePingBackend(method, cfg); err != nil {
+		return cfg, err
+	}
 	if !usesPolicyRouteSource(cfg) {
 		return cfg, nil
 	}

@@ -33,24 +33,24 @@ func (s *ICMPSpec) Ping(ctx context.Context, seq uint16, ttl, tos, size int, tim
 		return ReceivedMessage{}, 0, err
 	}
 	if s.FWMarkSet {
-		return ReceivedMessage{}, 0, fmt.Errorf("ping sockets do not support --fwmark")
+		return ReceivedMessage{}, 0, &InitializationError{Err: errors.New("ping sockets do not support --fwmark")}
 	}
 	p := pingProbe{spec: s, seq: seq}
 	f, err := p.open(ttl, tos)
 	if err != nil {
-		return ReceivedMessage{}, 0, err
+		return ReceivedMessage{}, 0, &InitializationError{Err: err}
 	}
 	defer func() { _ = f.Close() }()
 	raw, err := f.SyscallConn()
 	if err != nil {
-		return ReceivedMessage{}, 0, err
+		return ReceivedMessage{}, 0, &InitializationError{Err: err}
 	}
 	stop := context.AfterFunc(ctx, func() { _ = f.SetDeadline(time.Now()) })
 	defer stop()
 
 	if timeout > 0 {
 		if err := f.SetWriteDeadline(time.Now().Add(timeout)); err != nil {
-			return ReceivedMessage{}, 0, err
+			return ReceivedMessage{}, 0, &InitializationError{Err: err}
 		}
 	}
 	start, err := p.send(ctx, raw, size)
