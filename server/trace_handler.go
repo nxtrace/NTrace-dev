@@ -684,6 +684,8 @@ func normalizeDataProvider(provider string, alias string) string {
 		return "disable-geoip"
 	case "IPDB.ONE":
 		return "ipdb.one"
+	case "INTERNETDATA":
+		return "InternetData"
 	default:
 		return candidate
 	}

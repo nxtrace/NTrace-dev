@@ -39,6 +39,7 @@ func TestGetSourceMappings(t *testing.T) {
 		{name: "chunzhen", input: "ChunZhen", want: Chunzhen},
 		{name: "disable geoip", input: "disable-geoip", want: disableGeoIP},
 		{name: "ipdb", input: "IPDB.One", want: IPDBOne},
+		{name: "internetdata", input: "InternetData", want: InternetData},
 		{name: "fallback", input: "unknown", want: NextTraceAPIV3GeoIP},
 	}
 
@@ -74,6 +75,7 @@ func TestGetSourceDescriptorMappings(t *testing.T) {
 		{name: "chunzhen", input: "ChunZhen", want: Chunzhen, namespace: SourceNamespaceChunzhen, backend: SourceNamespaceChunzhen},
 		{name: "disable geoip", input: "disable-geoip", want: disableGeoIP, namespace: SourceNamespaceDisableGeoIP, backend: SourceNamespaceDisableGeoIP},
 		{name: "ipdb one", input: "IPDB.One", want: IPDBOne, namespace: SourceNamespaceIPDBOne, backend: SourceNamespaceIPDBOne},
+		{name: "internetdata", input: "internetdata", want: InternetData, namespace: SourceNamespaceInternetData, backend: SourceNamespaceInternetData},
 		{name: "unknown fallback", input: "unknown", want: NextTraceAPIV3GeoIP, namespace: SourceNamespaceNextTraceAPI, backend: SourceBackendNextTraceAPIV3},
 		{name: "empty fallback", want: NextTraceAPIV3GeoIP, namespace: SourceNamespaceNextTraceAPI, backend: SourceBackendNextTraceAPIV3},
 	}
