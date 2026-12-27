@@ -231,6 +231,9 @@ func normalizeMTRJSONOptions(opts *mtrJSONOptions, stderr io.Writer) error {
 	if cfg.Timeout <= 0 {
 		return errors.New("--timeout must be greater than zero")
 	}
+	if err := validatePingHopRange(cfg.ICMPUnprivileged, cfg.BeginHop, cfg.MaxHops); err != nil {
+		return err
+	}
 	if cfg.BeginHop <= 0 {
 		cfg.BeginHop = 1
 	}
@@ -282,6 +285,9 @@ func prepareMTRJSON(ctx context.Context, opts *mtrJSONOptions, out *mtrJSONOutpu
 	cfg.PTRResolver = util.NewPTRResolver(opts.DotServer)
 	prepared, err := resolveCLIProbeSource(opts.Method, *cfg)
 	if err != nil {
+		if errors.Is(err, errInvalidPingSource) {
+			*stage = "validation"
+		}
 		return cleanup, err
 	}
 	*cfg = prepared
@@ -300,12 +306,14 @@ func prepareMTRJSON(ctx context.Context, opts *mtrJSONOptions, out *mtrJSONOutpu
 		return cleanup, err
 	}
 	cfg.PktSize, cfg.RandomPacketSize = packet.PayloadSize, packet.Random
-	status := util.TracePrivilegeStatus(appBinName, false)
-	if status.Message != "" {
-		_, _ = fmt.Fprintln(stderr, status.Message)
-	}
-	if status.Fatal {
-		return cleanup, errors.New(status.Message)
+	if !cfg.ICMPUnprivileged {
+		status := util.TracePrivilegeStatus(appBinName, false)
+		if status.Message != "" {
+			_, _ = fmt.Fprintln(stderr, status.Message)
+		}
+		if status.Fatal {
+			return cleanup, errors.New(status.Message)
+		}
 	}
 	if cfg.DN42 || isDN42Provider(opts.DataProvider) {
 		if err := config.InitConfigWithWriter(stderr); err != nil {

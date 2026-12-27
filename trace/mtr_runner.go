@@ -148,7 +148,7 @@ func runMTRPerHop(ctx context.Context, method Method, baseConfig Config, opts MT
 	var prober mtrTTLProber
 
 	if method == ICMPTrace {
-		engine, err := newMTRICMPEngine(baseConfig)
+		engine, err := newMTRICMPProber(baseConfig)
 		if err != nil {
 			return fmt.Errorf("mtr: %w", err)
 		}
@@ -231,7 +231,8 @@ func runMTRRoundBased(ctx context.Context, method Method, baseConfig Config, opt
 
 	agg := NewMTRAggregator()
 
-	if method == ICMPTrace {
+	// The legacy round runs the same ICMP tracer as a standalone trace.
+	if method == ICMPTrace && !baseConfig.ICMPUnprivileged {
 		engine, err := newMTRICMPEngine(baseConfig)
 		if err != nil {
 			return fmt.Errorf("mtr: %w", err)
@@ -1038,8 +1039,11 @@ func (e *mtrICMPEngine) ProbeTTL(ctx context.Context, ttl int) (mtrProbeResult, 
 	// Pre-register before sending so onICMP can match even very short RTT replies.
 	preStart := time.Now()
 	e.mu.Lock()
-	e.sentAt[seq] = mtrProbeMeta{ttl: ttl, start: preStart, roundID: curRound}
-	e.probeNotify[seq] = done
+	// Rotation replaces the maps and reuses sequence numbers. A waiter
+	// must only consume or clean up entries owned by its original listener.
+	sentAt, probeNotify, replied := e.sentAt, e.probeNotify, e.replied
+	sentAt[seq] = mtrProbeMeta{ttl: ttl, start: preStart, roundID: curRound}
+	probeNotify[seq] = done
 	e.mu.Unlock()
 
 	sendStart, err := e.sendProbe(ctx, ttl, seq)
@@ -1063,9 +1067,9 @@ func (e *mtrICMPEngine) ProbeTTL(ctx context.Context, ttl int) (mtrProbeResult, 
 
 	// Update to actual send timestamp for accurate RTT.
 	e.mu.Lock()
-	if meta, ok := e.sentAt[seq]; ok {
+	if meta, ok := sentAt[seq]; ok {
 		meta.start = sendStart
-		e.sentAt[seq] = meta
+		sentAt[seq] = meta
 	}
 	e.mu.Unlock()
 	e.sendMu.Unlock()
@@ -1080,9 +1084,9 @@ func (e *mtrICMPEngine) ProbeTTL(ctx context.Context, ttl int) (mtrProbeResult, 
 	select {
 	case <-done:
 		e.mu.Lock()
-		reply, ok := e.replied[seq]
+		reply, ok := replied[seq]
 		if ok {
-			delete(e.replied, seq)
+			delete(replied, seq)
 		}
 		e.mu.Unlock()
 
@@ -1101,15 +1105,17 @@ func (e *mtrICMPEngine) ProbeTTL(ctx context.Context, ttl int) (mtrProbeResult, 
 
 	case <-timer.C:
 		e.mu.Lock()
-		delete(e.sentAt, seq)
-		delete(e.probeNotify, seq)
+		delete(sentAt, seq)
+		delete(probeNotify, seq)
+		delete(replied, seq)
 		e.mu.Unlock()
 		return mtrProbeResult{TTL: ttl}, nil
 
 	case <-ctx.Done():
 		e.mu.Lock()
-		delete(e.sentAt, seq)
-		delete(e.probeNotify, seq)
+		delete(sentAt, seq)
+		delete(probeNotify, seq)
+		delete(replied, seq)
 		e.mu.Unlock()
 		return mtrProbeResult{TTL: ttl}, context.Cause(ctx)
 	}

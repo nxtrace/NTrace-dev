@@ -221,16 +221,18 @@ func (t *ICMPTracerv6) matchWorker(ctx context.Context) {
 }
 
 func (t *ICMPTracerv6) Execute() (res *Result, err error) {
-	// 初始化 Echo.ID
-	t.initEchoID()
+	if !t.ICMPUnprivileged {
+		// 初始化 Echo.ID
+		t.initEchoID()
 
-	// 初始化 pending、sentAt 和 matchQ
-	t.pending = make(map[int]struct{})
-	t.sentAt = make(map[int]time.Time)
-	t.matchQ = make(chan matchTask, 60)
+		// 初始化 pending、sentAt 和 matchQ
+		t.pending = make(map[int]struct{})
+		t.sentAt = make(map[int]time.Time)
+		t.matchQ = make(chan matchTask, 60)
 
-	// 创建就绪通道
-	t.readyICMP = make(chan struct{})
+		// 创建就绪通道
+		t.readyICMP = make(chan struct{})
+	}
 
 	if len(t.res.Hops) > 0 {
 		return &t.res, errTracerouteExecuted
@@ -266,9 +268,11 @@ func (t *ICMPTracerv6) Execute() (res *Result, err error) {
 	s.FWMark, s.FWMarkSet = t.FWMark, t.FWMarkSet
 
 	closeSpec := sync.OnceFunc(s.Close)
-	defer closeSpec()
-	if err := s.InitICMP(); err != nil {
-		return nil, wrapProbeSetupError(err)
+	if !t.ICMPUnprivileged {
+		defer closeSpec()
+		if err := s.InitICMP(); err != nil {
+			return nil, wrapProbeSetupError(err)
+		}
 	}
 
 	sigCtx, stop := traceSignalContext(t.Context)
@@ -277,27 +281,30 @@ func (t *ICMPTracerv6) Execute() (res *Result, err error) {
 	defer cancel(nil)
 	t.final.Store(-1)
 
-	workerN := 16
-	for i := 0; i < workerN; i++ {
-		t.wg.Add(1)
-		go t.matchWorker(ctx)
-	}
-	t.wg.Add(1)
-	go func() {
-		defer t.wg.Done()
-		if err := s.ListenICMP(ctx, t.readyICMP, func(msg internal.ReceivedMessage, finish time.Time, seq int) {
-			t.handleICMPMessage(msg, finish, seq)
-		},
-		); err != nil {
-			cancel(wrapProbeSetupError(err))
+	if !t.ICMPUnprivileged {
+		workerN := 16
+		for i := 0; i < workerN; i++ {
+			t.wg.Add(1)
+			go t.matchWorker(ctx)
 		}
-	}()
-	if err := t.waitAllReady(ctx); err != nil {
-		cancel(err)
-		closeSpec()
-		t.wg.Wait()
-		return &t.res, err
+		t.wg.Add(1)
+		go func() {
+			defer t.wg.Done()
+			if err := s.ListenICMP(ctx, t.readyICMP, func(msg internal.ReceivedMessage, finish time.Time, seq int) {
+				t.handleICMPMessage(msg, finish, seq)
+			},
+			); err != nil {
+				cancel(wrapProbeSetupError(err))
+			}
+		}()
+		if err := t.waitAllReady(ctx); err != nil {
+			cancel(err)
+			closeSpec()
+			t.wg.Wait()
+			return &t.res, err
+		}
 	}
+
 	t.wg.Add(1)
 	go t.PrintFunc(ctx, cancel)
 
@@ -380,6 +387,10 @@ func (t *ICMPTracerv6) send(ctx context.Context, s *internal.ICMPSpec, ttl, i in
 
 	// 将 TTL 编码到高 8 位；将索引 i 编码到低 8 位
 	seq := (ttl << 8) | (i & 0xFF)
+
+	if t.ICMPUnprivileged {
+		return t.res.tracePing(ctx, s, t.Config, &t.final, ttl, i, uint16(seq))
+	}
 
 	ipHeader := &layers.IPv6{
 		Version:      6,

@@ -947,7 +947,6 @@ func applyDN42DataOrigin(dataOrigin *string) {
 }
 
 func prepareRuntimeEnvironment(ctx context.Context, dn42 bool, dataOrigin *string, disableMaptrace *bool, powProvider *string, asyncNextTraceAPIV3 bool) *wshandle.WsConn {
-	capabilitiesCheck()
 	dn42Configured := dn42 || isDN42Provider(*dataOrigin)
 	applyDN42Mode(dn42, dataOrigin, disableMaptrace)
 	conn := initNextTraceAPIV3WebSocket(ctx, dataOrigin, powProvider, asyncNextTraceAPIV3)
@@ -1392,7 +1391,61 @@ func supportsMapTrace(dataOrigin string) bool {
 	return util.StringInSlice(strings.ToUpper(dataOrigin), []string{"IPINFO", "IP-API.COM", "IPAPI.COM"})
 }
 
+// Check standalone dispatchers and flags that some flavors do not register
+// before argparse can consume an unknown option as the positional target.
+func validatePingSocketMode(args []string) error {
+	if runtime.GOOS != "linux" {
+		return fmt.Errorf("--icmp-unprivileged requires Linux (current platform: %s)", runtime.GOOS)
+	}
+	unsupported := []string{
+		"--doctor", "--mtr-replay", "--dns", "-l", "--speed", "--mtu", "--nali",
+		"--deploy", "--mcp", "--listen", "--deploy-token", "--init", "--icmp-mode",
+		"--file", "--from",
+	}
+	if !enableTraceroute {
+		unsupported = append(unsupported, "--traceroute", "-k", "--fast-trace", "-F")
+	}
+	if flag := firstProbeFlag(args, unsupported...); flag != "" {
+		return fmt.Errorf("--icmp-unprivileged cannot be combined with %s in %s", flag, appBinName)
+	}
+	return nil
+}
+
+// argparse may still recognize options after "--". Check the parsed flags
+// before dispatching any mode, independently of the early argument scan.
+func validateParsedPingSocketFlags(parser *argparse.Parser, target string) error {
+	// An option absent from this flavor (e.g. ntr --table) may be parsed as
+	// the target. Do not perform a DNS lookup for an unsupported flag.
+	if strings.HasPrefix(target, "-") {
+		return fmt.Errorf("unexpected option %q with --icmp-unprivileged in %s", target, appBinName)
+	}
+	for _, name := range []string{
+		"tcp", "udp", "fwmark", "port", "source-port", "setup-api-v4-token", "version",
+		"fast-trace", "file", "from", "mtu", "nali", "dns", "speed", "deploy", "mcp",
+		"listen", "deploy-token", "init", "icmp-mode",
+	} {
+		if parsedFlag(parser, name) {
+			return fmt.Errorf("--icmp-unprivileged cannot be combined with --%s", name)
+		}
+	}
+	return nil
+}
+
+func validatePingHopRange(enabled bool, first, maxHops int) error {
+	if enabled && (first < 1 || maxHops > 255 || first > maxHops) {
+		return errors.New("--icmp-unprivileged requires 1 <= --first <= --max-hops <= 255")
+	}
+	return nil
+}
+
 func Execute() {
+	pingRequested := firstProbeFlag(os.Args[1:], "--icmp-unprivileged") != ""
+	if pingRequested {
+		if err := validatePingSocketMode(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+	}
 	if handled, exitCode := maybeRunMTRReplayMode(os.Args[1:], os.Stdout, os.Stderr); handled {
 		os.Exit(exitCode)
 	}
@@ -1423,6 +1476,9 @@ func Execute() {
 	fastTraceFlag := registerFastTraceFlag(parser)
 	port := parser.Int("p", "port", &argparse.Options{Help: "Set the destination port to use. With default of 80 for \"tcp\", 33494 for \"udp\""})
 	icmpMode := registerICMPModeFlag(parser)
+	unprivileged := parser.Flag("", "icmp-unprivileged", &argparse.Options{
+		Help: "Use Linux ping sockets for local ICMP probes. This mode does not parse MPLS labels; missing labels do not imply that the path has no MPLS.",
+	})
 	numMeasurements := registerQueriesFlag(parser)
 	maxAttempts := parser.Int("", "max-attempts", &argparse.Options{Help: buildMaxAttemptsHelp()})
 	parallelRequests := parser.Int("", "parallel-requests", &argparse.Options{Default: 18, Help: buildParallelRequestsHelp()})
@@ -1490,10 +1546,16 @@ func Execute() {
 	str := parser.StringPositional(&argparse.Options{Help: "Trace target: IPv4 address (e.g. 8.8.8.8), IPv6 address (e.g. 2001:db8::1), domain name (e.g. example.com), or URL (e.g. https://example.com)"})
 
 	err := parser.Parse(normalizeNegativePacketSizeArgs(normalizeDataProviderArgs(os.Args)))
+	if pingRequested {
+		if conflict := validateParsedPingSocketFlags(parser, *str); conflict != nil {
+			fmt.Fprintln(os.Stderr, conflict)
+			os.Exit(2)
+		}
+	}
 	if err != nil {
 		// In case of error print error and print usage
 		// This can also be done by passing -h or --help flags
-		if mtrJSONRequested || mtrRecordingRequested || containsFWMarkFlag(os.Args[1:]) {
+		if mtrJSONRequested || mtrRecordingRequested || pingRequested || containsFWMarkFlag(os.Args[1:]) {
 			fmt.Fprint(os.Stderr, sanitizeUsagePositionalArgs(parser.Usage(err)))
 			os.Exit(2)
 		}
@@ -1503,6 +1565,10 @@ func Execute() {
 	*dot, err = util.NormalizeDoTServer(*dot)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "--dot-server:", err)
+		os.Exit(2)
+	}
+	if *unprivileged && !pingRequested {
+		fmt.Fprintln(os.Stderr, "unexpected --icmp-unprivileged outside probe options")
 		os.Exit(2)
 	}
 	fwmarkSet := parsedFlag(parser, "fwmark")
@@ -1620,7 +1686,7 @@ func Execute() {
 			MaxPerHop:     count, HopIntervalMs: interval, PacketSize: *packetSize, PacketSizeExplicit: packetSet,
 			IPv4Only: *ipv4Only, IPv6Only: *ipv6Only, DataProvider: *dataOrigin, PowProvider: *powProvider, DotServer: *dot,
 			Config: trace.Config{
-				OSType: resolveOSType(), ICMPMode: *icmpMode, DN42: *dn42,
+				OSType: resolveOSType(), ICMPMode: *icmpMode, ICMPUnprivileged: *unprivileged, DN42: *dn42,
 				SrcAddr: *srcAddr, SourceDevice: *srcDev, SrcPort: *srcPort, DstPort: *port,
 				FWMark: mark, FWMarkSet: fwmarkSet,
 				BeginHop: *beginHop, MaxHops: *maxHops, ParallelRequests: *parallelRequests,
@@ -1636,6 +1702,10 @@ func Execute() {
 			code = runMTRRecordedCLI(opts, mtrModes, *showIPs, *ipInfoMode, *mtrFlags.columns, mtrColumns)
 		}
 		os.Exit(code)
+	}
+	if err := validatePingHopRange(*unprivileged, *beginHop, *maxHops); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
 	}
 	rootCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -1823,6 +1893,7 @@ func Execute() {
 			fmt.Println(srcErr)
 			os.Exit(1)
 		}
+		capabilitiesCheck()
 		nextTraceAPIV3WS := prepareRuntimeEnvironment(rootCtx, *dn42, dataOrigin, disableMaptrace, powProvider, false)
 		defer closeNextTraceAPIV3WebSocket(nextTraceAPIV3WS)
 		conf := buildMTUTraceConfig(
@@ -1885,6 +1956,9 @@ func Execute() {
 	}
 
 	asyncNextTraceAPIV3 := shouldUseAsyncNextTraceAPIV3ForMTR(mtrModes, CheckTTY(int(os.Stdin.Fd())), stdoutIsTTY)
+	if !*unprivileged {
+		capabilitiesCheck()
+	}
 	nextTraceAPIV3WS := prepareRuntimeEnvironment(rootCtx, *dn42, dataOrigin, disableMaptrace, powProvider, asyncNextTraceAPIV3)
 	defer closeNextTraceAPIV3WebSocket(nextTraceAPIV3WS)
 
@@ -1949,7 +2023,8 @@ func Execute() {
 
 	sourceCfg, srcResolveErr := resolveCLIProbeSource(method, trace.Config{
 		Context: rootCtx, OSType: osType, DstIP: ip, SrcAddr: *srcAddr, SourceDevice: *srcDev,
-		SrcPort: *srcPort, DstPort: *port, TOS: *tos, Timeout: time.Duration(*timeout) * time.Millisecond,
+		ICMPUnprivileged: *unprivileged,
+		SrcPort:          *srcPort, DstPort: *port, TOS: *tos, Timeout: time.Duration(*timeout) * time.Millisecond,
 		FWMark: mark, FWMarkSet: fwmarkSet,
 	})
 	if srcResolveErr != nil {
@@ -1994,6 +2069,7 @@ func Execute() {
 		*tos,
 		*disableMPLS,
 	)
+	conf.ICMPUnprivileged = sourceCfg.ICMPUnprivileged
 	conf.Context = rootCtx
 	conf.PTRResolver = util.NewPTRResolver(*dot)
 	conf.FWMark, conf.FWMarkSet = mark, fwmarkSet

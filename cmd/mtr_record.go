@@ -193,6 +193,9 @@ func runMTRRecorded(ctx context.Context, opts mtrJSONOptions, modes effectiveMTR
 	}
 	if err != nil && !errors.Is(err, context.Canceled) {
 		_, _ = fmt.Fprintln(stderr, err)
+		if errors.Is(err, errInvalidPingSource) {
+			return 2
+		}
 		return 1
 	}
 	return 0

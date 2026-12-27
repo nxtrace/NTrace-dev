@@ -109,7 +109,7 @@ func runMTRRawPerHop(ctx context.Context, method Method, cfg Config, opts MTRRaw
 	var prober mtrTTLProber
 
 	if method == ICMPTrace {
-		engine, err := newMTRICMPEngine(roundCfg)
+		engine, err := newMTRICMPProber(roundCfg)
 		if err != nil {
 			return fmt.Errorf("mtr raw: %w", err)
 		}

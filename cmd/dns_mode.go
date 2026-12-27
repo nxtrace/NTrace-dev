@@ -22,6 +22,10 @@ func maybeRunDNSModeWithAvailability(
 	stdout, stderr io.Writer,
 	runner dnsModeRunner,
 ) (bool, int) {
+	if len(rawArgs) > 0 && isDNSModeMarker(rawArgs[0]) && containsStandalonePingFlag(rawArgs) {
+		_, _ = fmt.Fprintln(stderr, "--icmp-unprivileged cannot be combined with --dns")
+		return true, 2
+	}
 	if !enabled && containsDNSModeMarker(rawArgs) {
 		_, _ = fmt.Fprintf(stderr, "-l/--dns is not available in %s; please use the full nexttrace build\n", appBinName)
 		return true, 1

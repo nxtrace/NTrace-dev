@@ -158,17 +158,23 @@ func (c *mtrReplyWaitContext) Done() <-chan struct{} {
 	return c.Context.Done()
 }
 
-func TestMTRICMPDoesNotSerializeReplyWaiting(t *testing.T) {
+func newMTRReplyWaitEngine(t *testing.T) *mtrICMPEngine {
+	t.Helper()
 	ip := net.IPv4(127, 0, 0, 1)
 	spec := internal.NewICMPSpec(4, 1, 123, ip, ip)
 	if err := spec.InitICMP(); err != nil {
 		t.Skipf("ICMP loopback socket unavailable: %v", err)
 	}
-	defer spec.Close()
+	t.Cleanup(spec.Close)
 	engine := newMTRSendGateEngine(0)
 	engine.srcIP = ip
 	engine.config.Timeout = 5 * time.Second
 	engine.spec.Store(spec)
+	return engine
+}
+
+func TestMTRICMPDoesNotSerializeReplyWaiting(t *testing.T) {
+	engine := newMTRReplyWaitEngine(t)
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	results := make(chan error, 2)
@@ -187,5 +193,43 @@ func TestMTRICMPDoesNotSerializeReplyWaiting(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("reply waiter deadlocked after cancellation")
 		}
+	}
+}
+
+func TestMTRICMPWaitersDoNotConsumeReusedSequences(t *testing.T) {
+	engine := newMTRReplyWaitEngine(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	results := make(chan error, 2)
+	for ttl := 1; ttl <= 2; ttl++ {
+		probeCtx := &mtrReplyWaitContext{Context: ctx, waiting: make(chan struct{})}
+		go func() {
+			result, err := engine.ProbeTTL(probeCtx, ttl)
+			if result.Success {
+				err = errors.New("matched the new listener's reply")
+			}
+			results <- err
+		}()
+		waitMTRTestSignal(t, probeCtx.waiting, "probe did not reach reply wait")
+	}
+
+	// Hold mu so the signaled waiters can only resume after the new
+	// listener has already answered sequence 1 and registered sequence 2.
+	engine.mu.Lock()
+	cancel()
+	for seq := range engine.probeNotify {
+		engine.closeProbeNotifyLocked(seq)
+	}
+	engine.sentAt = map[int]mtrProbeMeta{2: {ttl: 2}}
+	engine.probeNotify = map[int]chan struct{}{2: make(chan struct{})}
+	engine.replied = map[int]*mtrProbeReply{1: {}}
+	engine.mu.Unlock()
+	for range 2 {
+		if err := <-results; err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if engine.sentAt[2].ttl != 2 || engine.probeNotify[2] == nil || engine.replied[1] == nil {
+		t.Fatal("old cancellation removed a new probe or reply")
 	}
 }

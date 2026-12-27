@@ -432,6 +432,16 @@ Existing traceroute, MTR, Fast Trace, file-target and Web/API/MCP probe entrypoi
 
 BSD and Android expose the native options but have not completed this native packet-capture acceptance; probe permissions and system restrictions still apply. The Windows WinDivert send backend is currently compiled only for amd64, so its support does not imply Windows arm64 support.
 
+### Linux unprivileged ICMP (`--icmp-unprivileged`)
+
+Use `nexttrace --icmp-unprivileged 1.1.1.1` or `ntr --icmp-unprivileged -r 2606:4700:4700::1111`. Full and Tiny support local IPv4/IPv6 ICMP traceroute and MTR. NTR supports MTR only.
+
+The process needs permission to open a Linux ping socket. Check its groups (`id -G`) against `net.ipv4.ping_group_range` in the current network namespace. No root or `CAP_NET_RAW` is required. The default backend is unchanged. Failure to open a ping socket stops the probe without fallback.
+
+Automatic source selection calls `connect` on a ping socket without sending packets. Sandboxes must allow this call. Passing a local address of the target family with `--source` skips the lookup. Probes still need permission to open, bind and send on ping sockets.
+
+Device, TOS/Traffic Class and packet size retain their usual meanings. Hop limits range from 1 to 255. TCP/UDP, port options, `--fwmark` (including zero), batch and remote probes, independent modes and deploy are unsupported. **This mode does not parse MPLS labels. Missing labels do not imply that the path has no MPLS.**
+
 ### Linux policy routing (`--fwmark`)
 
 `--fwmark 256` or `--fwmark 0x100` sets a 32-bit socket mark on local traceroute and MTR probes. It supports ICMP/TCP/UDP over IPv4/IPv6 in all applicable builds. Configure matching Linux `ip rule` and route tables separately; NextTrace does not edit them. The same mark need not change the route when no rule selects a different path.
@@ -966,9 +976,10 @@ The following is full-build help on macOS; Windows also provides `--init` and `-
 
 ```shell
 usage: nexttrace [-h|--help] [-4|--ipv4] [-6|--ipv6] [-T|--tcp] [-U|--udp]
-                 [--mtu] [-F|--fast-trace] [-p|--port <integer>] [-q|--queries
-                 <integer>] [--max-attempts <integer>] [--parallel-requests
-                 <integer>] [-m|--max-hops <integer>] [-d|--data-provider
+                 [--mtu] [-F|--fast-trace] [-p|--port <integer>]
+                 [--icmp-unprivileged] [-q|--queries <integer>] [--max-attempts
+                 <integer>] [--parallel-requests <integer>] [-m|--max-hops
+                 <integer>] [-d|--data-provider
                  (IP.SB|ip.sb|IPInfo|ipinfo|IPInsight|ipinsight|IPAPI.com|ip-api.com|IPInfoLocal|ipinfolocal|chunzhen|NextTrace-API|ipdb.one|disable-geoip|DN42|dn42)]
                  [--pow-provider (api.nxtrace.org|sakura)] [-n|--no-rdns]
                  [-a|--always-rdns] [-k|--traceroute] [-P|--route-path]
@@ -1001,6 +1012,10 @@ Arguments:
   -F  --fast-trace                   One-Key Fast Trace to China ISPs
   -p  --port                         Set the destination port to use. With
                                      default of 80 for "tcp", 33494 for "udp"
+      --icmp-unprivileged            Use Linux ping sockets for local ICMP
+                                     probes. This mode does not parse MPLS
+                                     labels; missing labels do not imply that
+                                     the path has no MPLS.
   -q  --queries                      Traceroute: latency samples per hop
                                      (default 3). MTR: max probes per hop. 0 =
                                      unlimited in TUI/raw/JSON streams. JSON
