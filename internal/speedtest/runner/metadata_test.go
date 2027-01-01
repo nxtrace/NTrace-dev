@@ -5,12 +5,39 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	speedconfig "github.com/nxtrace/NTrace-core/internal/speedtest/config"
 	"github.com/nxtrace/NTrace-core/ipgeo"
+	"github.com/nxtrace/NTrace-core/util"
 )
 
 var geoLookupMu sync.Mutex
+
+func TestLookupGeoDataUsesRequestMetadataSource(t *testing.T) {
+	t.Setenv(util.EnvNextTraceAPIV4TokenKey, "")
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	t.Setenv("TMP", dir)
+	t.Setenv("TEMP", dir)
+
+	const target = "1.1.1.1"
+	cfg := &speedconfig.Config{
+		Language: "en",
+		MetadataSource: &ipgeo.SourceDescriptor{
+			Source: func(ip string, _ time.Duration, lang string, maptrace bool) (*ipgeo.IPGeoData, error) {
+				if lang != "en" || maptrace {
+					t.Errorf("lookup language = %q, maptrace = %v", lang, maptrace)
+				}
+				return &ipgeo.IPGeoData{IP: ip, Owner: "request provider"}, nil
+			},
+		},
+	}
+	got, err := lookupGeoData(t.Context(), target, cfg)
+	if err != nil || got == nil || got.IP != target || got.Owner != "request provider" {
+		t.Fatalf("lookupGeoData() = (%+v, %v), want metadata from the request provider", got, err)
+	}
+}
 
 func TestFetchIPDescriptionUsesGeoData(t *testing.T) {
 	geoLookupMu.Lock()

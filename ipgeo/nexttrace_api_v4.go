@@ -101,13 +101,15 @@ func NextTraceAPISource() Source {
 
 // NextTraceAPIV4GeoIP queries the NextTrace API v4 HTTP service.
 func NextTraceAPIV4GeoIP(ip string, timeout time.Duration, lang string, maptrace bool) (*IPGeoData, error) {
-	_ = lang
-	_ = maptrace
+	return nextTraceAPIV4GeoIP(ip, timeout, util.CurrentGeoDNSPolicy())
+}
+
+func nextTraceAPIV4GeoIP(ip string, timeout time.Duration, policy util.GeoDNSPolicy) (*IPGeoData, error) {
 	timeout = normalizeNextTraceAPIV4Timeout(timeout)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	endpoint := normalizeNextTraceAPIV4Endpoint(nextTraceAPIV4GeoEndpoint)
-	policy := util.CurrentGeoDNSPolicy()
+	ctx = util.WithGeoDNSPolicy(ctx, policy)
 	proxy := captureNextTraceAPIV4Proxy(endpoint)
 	_ = prepareNextTraceAPIV4FastIPWithProxy(ctx, endpoint, false, proxy)
 	client := newNextTraceAPIV4ClientForPolicy(endpoint, util.GetNextTraceAPIV4Token(), timeout, policy, proxy)
@@ -319,7 +321,7 @@ func newNextTraceAPIV4Transport(endpoint string, policy util.GeoDNSPolicy, proxy
 	}
 	fastIPDialer := &net.Dialer{KeepAlive: 30 * time.Second}
 	transport.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return dialNextTraceAPIV4(ctx, fastIPDialer, fallbackDial, network, addr, host, port)
+		return dialNextTraceAPIV4(util.WithGeoDNSPolicy(ctx, policy), fastIPDialer, fallbackDial, network, addr, host, port)
 	}
 	return transport
 }
@@ -330,7 +332,7 @@ func dialNextTraceAPIV4(ctx context.Context, fastIPDialer *net.Dialer, fallbackD
 		return fallbackDial(ctx, network, addr)
 	}
 	if strings.EqualFold(host, apiHost) && port == apiPort {
-		if fastIP := strings.Trim(util.GetFastIPCache(), "[]"); fastIP != "" {
+		if fastIP := strings.Trim(util.GetFastIPCacheForEndpoint(util.GeoDNSPolicyFromContext(ctx), host, port), "[]"); fastIP != "" {
 			if conn, dialErr := fastIPDialer.DialContext(ctx, network, net.JoinHostPort(fastIP, port)); dialErr == nil {
 				return conn, nil
 			}

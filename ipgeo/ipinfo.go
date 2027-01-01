@@ -13,8 +13,12 @@ import (
 )
 
 func IPInfo(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
+	return ipInfo(ip, timeout, util.CurrentGeoDNSPolicy())
+}
+
+func ipInfo(ip string, timeout time.Duration, policy util.GeoDNSPolicy) (*IPGeoData, error) {
 	url := token.BaseOrDefault("http://ipinfo.io/") + ip + "?token=" + token.ipinfo
-	client := util.NewSharedGeoHTTPClient(timeout)
+	client := util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
 	req, cancel, err := newGeoRequest(http.MethodGet, url, timeout)
 	if err != nil {
 		return nil, err

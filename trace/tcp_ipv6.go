@@ -20,6 +20,7 @@ import (
 
 type TCPTracerIPv6 struct {
 	Config
+	ports     probePorts
 	wg        sync.WaitGroup
 	res       Result
 	pending   map[int]struct{}
@@ -221,6 +222,7 @@ func (t *TCPTracerIPv6) matchWorker(ctx context.Context) {
 }
 
 func (t *TCPTracerIPv6) Execute() (res *Result, err error) {
+	defer t.ports.releaseAll()
 	// 初始化 pending、sentAt 和 matchQ
 	t.pending = make(map[int]struct{})
 	t.sentAt = make(map[int]sentInfo)
@@ -298,6 +300,9 @@ func (t *TCPTracerIPv6) Execute() (res *Result, err error) {
 	go func() {
 		defer t.wg.Done()
 		if err := s.ListenTCP(ctx, t.readyTCP, func(srcPort, seq, ack int, peer net.Addr, finish time.Time) {
+			if t.IsolateSource && !util.AddrIP(peer).Equal(t.DstIP) {
+				return
+			}
 			// 非阻塞投递，队列满则丢弃任务
 			select {
 			case t.matchQ <- matchTask{
@@ -364,7 +369,7 @@ func (t *TCPTracerIPv6) Execute() (res *Result, err error) {
 func (t *TCPTracerIPv6) handleICMPMessage(msg internal.ReceivedMessage, finish time.Time, data []byte) {
 	mpls := extractMPLS(msg, t.DisableMPLS)
 
-	header, err := util.GetICMPResponsePayload(data)
+	header, err := util.GetICMPResponsePayloadForProtocol(data, byte(layers.IPProtocolTCP))
 	if err != nil {
 		return
 	}
@@ -419,12 +424,10 @@ func (t *TCPTracerIPv6) send(ctx context.Context, s *internal.TCPSpec, ttl, i in
 	// 将 TTL 编码到高 8 位；将索引 i 编码到低 24 位
 	seq := (ttl << 24) | (i & 0xFFFFFF)
 
-	_, SrcPort := func() (net.IP, int) {
-		if !probeRandomPortEnabled(t.Config) && t.SrcPort > 0 {
-			return nil, t.SrcPort
-		}
-		return probeLocalIPPort(t.Config, t.SrcIP, "tcp6")
-	}()
+	SrcPort, err := t.ports.sourcePort(ctx, t.Config, t.SrcIP, TCPTrace)
+	if err != nil {
+		return err
+	}
 
 	ipHeader := &layers.IPv6{
 		Version:      6,

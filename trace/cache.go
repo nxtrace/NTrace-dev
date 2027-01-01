@@ -380,8 +380,9 @@ func encodeGeoFlightKey(epoch uint64, key geoCacheKey, descriptor ipgeo.SourceDe
 	} else {
 		encoded.WriteByte('0')
 	}
-	// Resolver scopes can wait on each other, and a provider's timeout belongs
-	// to the leader. Share completed values without joining incompatible work.
+	// Completed values are reusable, but the leader's timeout and connection
+	// policy must match before waiting on an in-flight request.
+	appendGeoFlightKeyPart(&encoded, descriptor.PowProvider)
 	encoded.WriteByte('|')
 	appendGeoFlightKeyPart(&encoded, strconv.FormatInt(int64(timeout), 10))
 	if descriptor.HasGeoDNSResolver {

@@ -108,6 +108,13 @@ type mtrPeeker interface {
 //
 //	ICMP 使用持久 raw socket 跨轮复用；TCP/UDP 以 per-round Traceroute 回退。
 func RunMTR(ctx context.Context, method Method, baseConfig Config, opts MTROptions, onSnapshot MTROnSnapshot) error {
+	release, err := baseConfig.reserveProbeFlow(ctx, method)
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		defer release()
+	}
 	if opts.HopInterval > 0 {
 		return runMTRPerHop(ctx, method, baseConfig, opts, onSnapshot)
 	}
@@ -303,6 +310,7 @@ type mtrICMPEngine struct {
 	spec           atomic.Pointer[internal.ICMPSpec]
 	specMu         sync.Mutex
 	echoID         atomic.Int32
+	echoReserved   bool // protected by specMu
 	srcIP          net.IP
 	ipVer          int
 	workers        *mtrWorkerSession
@@ -367,17 +375,9 @@ func newMTRICMPEngine(config Config) (*mtrICMPEngine, error) {
 		}
 	}
 
-	var srcIP net.IP
-	if usesPolicyRouteSource(config) {
-		var err error
-		srcIP, err = resolveProbeSource(ICMPTrace, &config, srcAddr)
-		if err != nil {
-			return nil, wrapProbeSetupError(err)
-		}
-	} else if ipVer == 6 {
-		srcIP, _ = util.LocalIPPortv6(config.DstIP, srcAddr, "icmp6")
-	} else {
-		srcIP, _ = util.LocalIPPort(config.DstIP, srcAddr, "icmp")
+	srcIP, err := resolveProbeSource(ICMPTrace, &config, srcAddr)
+	if err != nil {
+		return nil, wrapProbeSetupError(err)
 	}
 	if srcIP == nil {
 		return nil, fmt.Errorf("cannot determine local IP for MTR ICMP")
@@ -407,6 +407,14 @@ func (e *mtrICMPEngine) startMTRSession(workers *mtrWorkerSession) error {
 	e.specMu.Lock()
 	defer e.specMu.Unlock()
 	e.workers = workers
+	if e.config.IsolateSource {
+		id, err := reserveEchoID(e.config.DstIP, int(e.echoID.Load()))
+		if err != nil {
+			return err
+		}
+		e.echoID.Store(int32(id))
+		e.echoReserved = true
+	}
 	ctx := workers.ctx
 	spec := internal.NewICMPSpec(e.ipVer, e.config.ICMPMode, int(e.echoID.Load()), e.srcIP, e.config.DstIP)
 	applyICMPSourceDevice(spec, e.config.OSType, e.config.SourceDevice)
@@ -433,6 +441,10 @@ func (e *mtrICMPEngine) close() {
 	e.specMu.Lock()
 	defer e.specMu.Unlock()
 	e.stopICMPListener()
+	if e.echoReserved {
+		releaseEchoID(e.config.DstIP, int(e.echoID.Load()))
+		e.echoReserved = false
+	}
 }
 
 // Caller holds specMu; each rotation owns and joins its listener.
@@ -530,7 +542,16 @@ func (e *mtrICMPEngine) rotateEngine(ctx context.Context) error {
 	defer e.specMu.Unlock()
 	e.stopICMPListener()
 
-	e.echoID.Store(int32(newMTREchoID()))
+	id := newMTREchoID()
+	if e.echoReserved {
+		next, err := reserveEchoID(e.config.DstIP, id)
+		if err != nil {
+			return err
+		}
+		releaseEchoID(e.config.DstIP, int(e.echoID.Load()))
+		id = next
+	}
+	e.echoID.Store(int32(id))
 	e.seqCounter.Store(0)
 
 	spec := internal.NewICMPSpec(e.ipVer, e.config.ICMPMode, int(e.echoID.Load()), e.srcIP, e.config.DstIP)

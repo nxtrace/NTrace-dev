@@ -11,7 +11,11 @@ import (
 )
 
 func IPInSight(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
-	client := util.NewSharedGeoHTTPClient(timeout)
+	return ipInSight(ip, timeout, util.CurrentGeoDNSPolicy())
+}
+
+func ipInSight(ip string, timeout time.Duration, policy util.GeoDNSPolicy) (*IPGeoData, error) {
+	client := util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
 	req, cancel, err := newGeoRequest(http.MethodGet, token.BaseOrDefault("https://api.ipinsight.io/ip/")+ip+"?token="+token.ipinsight, timeout)
 	if err != nil {
 		return nil, err

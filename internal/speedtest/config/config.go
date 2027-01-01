@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/nxtrace/NTrace-core/internal/speedtest"
+	"github.com/nxtrace/NTrace-core/ipgeo"
 	"github.com/nxtrace/NTrace-core/util"
 )
 
@@ -36,6 +37,7 @@ type Config struct {
 	NonInteractive bool
 	EndpointIP     string
 	NoMetadata     bool
+	MetadataSource *ipgeo.SourceDescriptor
 	Language       string
 	NoColor        bool
 	DotServer      string

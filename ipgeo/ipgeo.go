@@ -1,10 +1,12 @@
 package ipgeo
 
 import (
+	"errors"
 	"strings"
 	"time"
 
 	"github.com/nxtrace/NTrace-core/util"
+	"github.com/nxtrace/NTrace-core/wshandle"
 )
 
 type IPGeoData struct {
@@ -42,6 +44,7 @@ type SourceDescriptor struct {
 	// the empty system resolver. It separates in-flight work, not cached values.
 	GeoDNSResolver    string
 	HasGeoDNSResolver bool
+	PowProvider       string // Separates in-flight v3 queries using different PoW providers.
 }
 
 // SourceDescriptorSession returns a descriptor whose Source and generation
@@ -150,6 +153,28 @@ func GetSourceDescriptorSessionWithGeoDNS(s string, dotServer string) SourceDesc
 	return getSourceDescriptorSession(s, dotServer, true)
 }
 
+// RequestSourceSession pins the deploy caller's DNS and v3 credential selection.
+// A cache miss may outlive its first waiter, so each lookup holds its own lease.
+func RequestSourceSession(s, dotServer, powProvider string) SourceDescriptorSession {
+	session := GetSourceDescriptorSessionWithGeoDNS(s, dotServer)
+	descriptor := session.Current()
+	if descriptor.Backend != SourceBackendNextTraceAPIV3 {
+		return session
+	}
+	policy := util.RequestGeoDNSPolicy(dotServer)
+	descriptor.PowProvider = strings.TrimSpace(powProvider)
+	descriptor.Source = func(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
+		conn, release := wshandle.AcquireSession(policy, descriptor.PowProvider)
+		defer release()
+		geo, err := nextTraceAPIV3GeoIP(conn, ip, timeout)
+		if err == nil && geo.Asnumber == "API Server Error" {
+			return nil, errors.New("NextTrace API v3 request failed")
+		}
+		return geo, err
+	}
+	return SourceDescriptorSession{Current: func() SourceDescriptor { return descriptor }}
+}
+
 func getSourceDescriptorSession(s string, dotServer string, withGeoDNS bool) SourceDescriptorSession {
 	if sourceSelector(s) == "DN42" {
 		return newDN42SourceDescriptorSession(dotServer, withGeoDNS)
@@ -211,17 +236,37 @@ func staticSourceDescriptor(source Source, namespace string) SourceDescriptor {
 }
 
 func applyGeoDNS(descriptor SourceDescriptor, dotServer string, enabled bool) SourceDescriptor {
-	source := descriptor.Source
-	if source == nil || !enabled {
+	if descriptor.Source == nil || !enabled {
 		return descriptor
 	}
-	dotServer = strings.ToLower(strings.TrimSpace(dotServer))
-	descriptor.GeoDNSResolver = dotServer
+	policy := util.RequestGeoDNSPolicy(dotServer)
+	descriptor.GeoDNSResolver = policy.Resolver()
 	descriptor.HasGeoDNSResolver = true
-	descriptor.Source = func(ip string, timeout time.Duration, lang string, maptrace bool) (*IPGeoData, error) {
-		return util.WithGeoDNSResolver(dotServer, func() (*IPGeoData, error) {
-			return source(ip, timeout, lang, maptrace)
-		})
+	var lookup func(string, time.Duration, util.GeoDNSPolicy) (*IPGeoData, error)
+	switch descriptor.Backend {
+	case SourceNamespaceChunzhen:
+		lookup = chunzhen
+	case SourceNamespaceIPSB:
+		lookup = ipSB
+	case SourceNamespaceIPInsight:
+		lookup = ipInSight
+	case SourceNamespaceIPAPI:
+		lookup = ipAPICom
+	case SourceNamespaceIPInfo:
+		lookup = ipInfo
+	case SourceBackendNextTraceAPIV4:
+		lookup = nextTraceAPIV4GeoIP
+	case SourceNamespaceIPDBOne:
+		client := defaultClient.cloneWithPolicy(0, policy)
+		descriptor.Source = func(ip string, timeout time.Duration, lang string, _ bool) (*IPGeoData, error) {
+			return client.cloneWithPolicy(timeout, policy).LookupIP(ip, lang)
+		}
+		return descriptor
+	default:
+		return descriptor
+	}
+	descriptor.Source = func(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
+		return lookup(ip, timeout, policy)
 	}
 	return descriptor
 }

@@ -25,15 +25,10 @@ import (
 	"github.com/nxtrace/NTrace-core/wshandle"
 )
 
-var traceMu = &service.RuntimeMu
-var nextTraceAPIV3ConnMu sync.Mutex
 var initDN42Config = sync.OnceFunc(config.InitConfig)
-var ensureNextTraceAPIV3ConnectionFn = ensureNextTraceAPIV3Connection
+var beginAPISession = wshandle.BeginSession
 var traceMapURLFn = tracemap.GetMapUrlWithContext
 var traceDomainLookupFn = util.DomainLookUpWithContext
-var withTraceMapScopeFn = func(setup *traceExecution, callback func() (string, error)) (string, error) {
-	return withTraceGeoDNSScope(setup, callback)
-}
 
 type traceExecution struct {
 	Req                 traceRequest
@@ -274,6 +269,16 @@ func prepareTrace(ctx context.Context, req traceRequest) (*traceExecution, int, 
 	return exec, 0, nil
 }
 
+func (setup *traceExecution) beginSession(ctx context.Context) func() {
+	if !setup.NeedsNextTraceAPIV3 {
+		return func() {}
+	}
+	if setup.PowProvider != "" {
+		log.Print("[deploy] NextTrace API v3 using custom PoW provider")
+	}
+	return beginAPISession(ctx, util.RequestGeoDNSPolicy(setup.Req.DotServer), setup.PowProvider)
+}
+
 func traceHandler(c *gin.Context) {
 	var req traceRequest
 	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxTraceRequestBodyBytes)
@@ -303,27 +308,16 @@ func traceHandler(c *gin.Context) {
 	log.Printf("[deploy] trace request target=%s proto=%s provider=%s lang=%s ipv4_only=%t ipv6_only=%t", sanitizeLogParam(setup.Target), sanitizeLogParam(setup.Protocol), sanitizeLogParam(setup.DataProvider), sanitizeLogParam(setup.Config.Lang), setup.Req.IPv4Only, setup.Req.IPv6Only)
 	log.Printf("[deploy] target resolved target=%s ip=%s via dot=%s", sanitizeLogParam(setup.Target), setup.IP, sanitizeLogParam(strings.ToLower(setup.Req.DotServer)))
 
-	traceMu.Lock()
-	defer traceMu.Unlock()
-
-	if setup.NeedsNextTraceAPIV3 {
-		if _, err := withTraceSetupContext(setup, func() (struct{}, error) {
-			ensureNextTraceAPIV3ConnectionFn()
-			return struct{}{}, nil
-		}); err != nil {
-			log.Printf("[deploy] failed to initialize NextTrace API v3 connection target=%s error=%v", sanitizeLogParam(setup.Target), err)
-			c.JSON(500, gin.H{"error": err.Error()})
-			return
-		}
+	defer setup.beginSession(c.Request.Context())()
+	if c.Request.Context().Err() != nil {
+		return
 	}
 
 	configured := setup.Config
 	log.Printf("[deploy] starting trace target=%s resolved=%s method=%s lang=%s queries=%d maxHops=%d", sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(configured.Lang), configured.NumMeasurements, configured.MaxHops)
 
 	start := time.Now()
-	res, err := withTraceSetupContext(setup, func() (*trace.Result, error) {
-		return traceTracerouteFn(setup.Method, configured)
-	})
+	res, err := traceTracerouteFn(setup.Method, configured)
 	duration := time.Since(start)
 	if err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -417,7 +411,7 @@ func buildTraceConfig(req traceRequest, method trace.Method, ip net.IP, dataProv
 		ostype = 2
 	}
 
-	descriptorSession := ipgeo.GetSourceDescriptorSessionWithGeoDNS(dataProvider, req.DotServer)
+	descriptorSession := ipgeo.RequestSourceSession(dataProvider, req.DotServer, req.PowProvider)
 	descriptor := descriptorSession.Current()
 	session := trace.CachedGeoSourceSession(descriptorSession)
 	return trace.Config{
@@ -426,6 +420,7 @@ func buildTraceConfig(req traceRequest, method trace.Method, ip net.IP, dataProv
 		SrcAddr:            req.SourceAddress,
 		SrcPort:            req.SourcePort,
 		SourceDevice:       strings.TrimSpace(req.SourceDevice),
+		IsolateSource:      true,
 		BeginHop:           beginHop,
 		MaxHops:            maxHops,
 		NumMeasurements:    queries,
@@ -452,45 +447,6 @@ func buildTraceConfig(req traceRequest, method trace.Method, ip net.IP, dataProv
 	}, nil
 }
 
-func withTraceSetupContext[T any](setup *traceExecution, callback func() (T, error)) (T, error) {
-	if callback == nil {
-		var zero T
-		return zero, nil
-	}
-
-	prevPowProvider := util.PowProviderParam
-	util.PowProviderParam = ""
-	if setup != nil {
-		util.PowProviderParam = setup.PowProvider
-		if setup.NeedsNextTraceAPIV3 {
-			if setup.PowProvider != "" {
-				log.Printf("[deploy] NextTrace API v3 using custom PoW provider=%s", sanitizeLogParam(setup.PowProvider))
-			} else {
-				log.Printf("[deploy] NextTrace API v3 using default PoW provider")
-			}
-		} else if setup.PowProvider != "" {
-			log.Printf("[deploy] overriding PoW provider=%s", sanitizeLogParam(setup.PowProvider))
-		}
-	}
-	defer func() {
-		util.PowProviderParam = prevPowProvider
-	}()
-
-	return withTraceGeoDNSScope(setup, callback)
-}
-
-func withTraceGeoDNSScope[T any](setup *traceExecution, callback func() (T, error)) (T, error) {
-	if callback == nil {
-		var zero T
-		return zero, nil
-	}
-	dotServer := ""
-	if setup != nil {
-		dotServer = strings.TrimSpace(strings.ToLower(setup.Req.DotServer))
-	}
-	return util.WithGeoDNSResolver(dotServer, callback)
-}
-
 func traceMapURLForResult(setup *traceExecution, res *trace.Result) string {
 	if setup == nil || res == nil || !setup.Config.Maptrace || !shouldGenerateMap(setup.DataProvider) {
 		return ""
@@ -507,13 +463,12 @@ func traceMapURLForResult(setup *traceExecution, res *trace.Result) string {
 	if err != nil {
 		return ""
 	}
-	url, err := withTraceMapScopeFn(setup, func() (string, error) {
-		ctx := setup.Config.Context
-		if ctx == nil {
-			ctx = context.Background()
-		}
-		return traceMapURLFn(ctx, string(payload))
-	})
+	ctx := setup.Config.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx = util.WithGeoDNSPolicy(ctx, util.RequestGeoDNSPolicy(setup.Req.DotServer))
+	url, err := traceMapURLFn(ctx, string(payload))
 	if err != nil {
 		return ""
 	}
@@ -709,23 +664,6 @@ func shouldGenerateMap(provider string) bool {
 		}
 	}
 	return false
-}
-
-func ensureNextTraceAPIV3Connection() {
-	nextTraceAPIV3ConnMu.Lock()
-	defer nextTraceAPIV3ConnMu.Unlock()
-
-	conn := wshandle.GetWsConn()
-	if conn == nil || conn.MsgSendCh == nil || conn.MsgReceiveCh == nil {
-		log.Println("[deploy] establishing initial NextTrace API v3 websocket")
-		wshandle.New()
-		return
-	}
-
-	if !conn.IsConnected() && !conn.IsConnecting() {
-		log.Println("[deploy] reconnecting NextTrace API v3 websocket")
-		wshandle.New()
-	}
 }
 
 func localizeGeo(src *ipgeo.IPGeoData, lang string) *ipgeo.IPGeoData {

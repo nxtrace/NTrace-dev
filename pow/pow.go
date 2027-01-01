@@ -3,7 +3,9 @@ package pow
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/tsosunchia/powclient"
@@ -16,6 +18,7 @@ const (
 )
 
 var retTokenFn = powclient.RetToken
+var lookupTokenHost = util.LookupHostForGeo
 
 func resolveTokenRequestTimeout(ctx context.Context, fallback time.Duration) time.Duration {
 	if fallback <= 0 {
@@ -49,9 +52,18 @@ func GetTokenWithContext(ctx context.Context, fastIp string, host string, port s
 	opCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
+	// powclient uses the URL host for dialing. Keep the provider name for
+	// TLS and HTTP even when the request's DoT policy selects the address.
+	dialHost := strings.Trim(fastIp, "[]")
+	var addresses []net.IP
+	if net.ParseIP(dialHost) == nil && util.GeoDNSPolicyFromContext(opCtx).Resolver() != "" {
+		ips, err := lookupTokenHost(opCtx, dialHost)
+		if err != nil {
+			return "", fmt.Errorf("resolve PoW provider %s: %w", dialHost, err)
+		}
+		addresses = ips
+	}
 	getTokenParams := powclient.NewGetTokenParams()
-	u := url.URL{Scheme: "https", Host: fastIp + ":" + port, Path: baseURL}
-	getTokenParams.BaseUrl = u.String()
 	getTokenParams.SNI = host
 	getTokenParams.Host = host
 	getTokenParams.UserAgent = util.UserAgent
@@ -72,6 +84,11 @@ func GetTokenWithContext(ctx context.Context, fastIp string, host string, port s
 				done <- opCtx.Err()
 				return
 			}
+			if len(addresses) > 0 {
+				dialHost = addresses[i%len(addresses)].String()
+			}
+			u := url.URL{Scheme: "https", Host: net.JoinHostPort(dialHost, port), Path: baseURL}
+			getTokenParams.BaseUrl = u.String()
 			token, err = retTokenFn(getTokenParams)
 			if err != nil {
 				lastErr = err

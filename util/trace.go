@@ -24,9 +24,12 @@ func GetIPHeaderLength(data []byte) (int, error) {
 	}
 }
 
-func extractIPv4Payload(data []byte, hdrLen int) ([]byte, error) {
+func extractIPv4Payload(data []byte, hdrLen int, protocol byte) ([]byte, error) {
 	if len(data) < hdrLen {
 		return nil, errors.New("inner IPv4 header too short")
+	}
+	if protocol != 0 && (data[9] != protocol || binary.BigEndian.Uint16(data[6:8])&0x1fff != 0) {
+		return nil, errors.New("unexpected IPv4 protocol or non-initial fragment")
 	}
 	return data[hdrLen:], nil
 }
@@ -65,7 +68,7 @@ func nextIPv6PayloadOffset(data []byte, offset int, next byte) (int, byte, error
 	}
 }
 
-func extractIPv6Payload(data []byte, hdrLen int) ([]byte, error) {
+func extractIPv6Payload(data []byte, hdrLen int, protocol byte) ([]byte, error) {
 	if len(data) < hdrLen {
 		return nil, errors.New("inner IPv6 header too short")
 	}
@@ -77,7 +80,13 @@ func extractIPv6Payload(data []byte, hdrLen int) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
+		if protocol != 0 && next == 44 && binary.BigEndian.Uint16(data[offset+2:offset+4])&0xfff8 != 0 {
+			return nil, errors.New("non-initial IPv6 fragment")
+		}
 		if nextOffset == offset {
+			if protocol != 0 && next != protocol {
+				return nil, errors.New("unexpected IPv6 protocol")
+			}
 			if offset > len(data) {
 				return nil, errors.New("IPv6 offset out of range")
 			}
@@ -89,6 +98,12 @@ func extractIPv6Payload(data []byte, hdrLen int) ([]byte, error) {
 }
 
 func GetICMPResponsePayload(data []byte) ([]byte, error) {
+	return GetICMPResponsePayloadForProtocol(data, 0)
+}
+
+// GetICMPResponsePayloadForProtocol verifies the quoted packet before matching
+// probe IDs or ports. A zero protocol preserves the generic payload parser.
+func GetICMPResponsePayloadForProtocol(data []byte, protocol byte) ([]byte, error) {
 	if len(data) < 1 {
 		return nil, errors.New("received invalid IP header")
 	}
@@ -99,9 +114,9 @@ func GetICMPResponsePayload(data []byte) ([]byte, error) {
 	}
 	switch version {
 	case 4:
-		return extractIPv4Payload(data, hdrLen)
+		return extractIPv4Payload(data, hdrLen, protocol)
 	case 6:
-		return extractIPv6Payload(data, hdrLen)
+		return extractIPv6Payload(data, hdrLen, protocol)
 	default:
 		return nil, errors.New("unknown IP version")
 	}

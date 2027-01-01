@@ -183,12 +183,12 @@ func TestTraceWebsocketCanonicalizesLegacyProviderInStartAndComplete(t *testing.
 	gin.SetMode(gin.TestMode)
 	oldLookup := traceDomainLookupFn
 	oldTraceroute := traceTracerouteFn
-	oldEnsure := ensureNextTraceAPIV3ConnectionFn
+	oldEnsure := beginAPISession
 	oldEnvDataProvider := util.EnvDataProvider
 	t.Cleanup(func() {
 		traceDomainLookupFn = oldLookup
 		traceTracerouteFn = oldTraceroute
-		ensureNextTraceAPIV3ConnectionFn = oldEnsure
+		beginAPISession = oldEnsure
 		util.EnvDataProvider = oldEnvDataProvider
 	})
 	util.EnvDataProvider = ""
@@ -198,7 +198,7 @@ func TestTraceWebsocketCanonicalizesLegacyProviderInStartAndComplete(t *testing.
 	traceTracerouteFn = func(trace.Method, trace.Config) (*trace.Result, error) {
 		return &trace.Result{}, nil
 	}
-	ensureNextTraceAPIV3ConnectionFn = func() {}
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() { return func() {} }
 
 	router := gin.New()
 	router.GET("/ws", traceWebsocketHandler)
@@ -460,6 +460,7 @@ func TestSanitizeLogParam(t *testing.T) {
 		{"normal text", "normal text"},
 		{"hello\nworld", "hello\\nworld"},
 		{"hello\r\nworld", "hello\\n\\nworld"},
+		{"a\u0085b\u2028c\u2029d", "a\\nb\\nc\\nd"},
 		{"line1\nline2\nline3", "line1\\nline2\\nline3"},
 		{"tab\there", "tab\there"},
 		{"null\x00byte", "null\uFFFDbyte"},

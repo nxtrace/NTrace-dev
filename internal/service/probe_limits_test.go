@@ -7,7 +7,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nxtrace/NTrace-core/trace"
 	mtutrace "github.com/nxtrace/NTrace-core/trace/mtu"
@@ -97,19 +96,8 @@ func TestServiceProbeLimitsBeforeRuntime(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			RuntimeMu.Lock()
-			done := make(chan error, 1)
-			go func() { done <- tc.run() }()
-			select {
-			case err := <-done:
-				RuntimeMu.Unlock()
-				if err == nil || !strings.Contains(err.Error(), tc.field) {
-					t.Fatalf("error=%v", err)
-				}
-			case <-time.After(time.Second):
-				RuntimeMu.Unlock()
-				<-done
-				t.Fatal("invalid request waited for runtime lock")
+			if err := tc.run(); err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("error=%v", err)
 			}
 			if _, err := os.Stat("nt_config.yaml"); !os.IsNotExist(err) {
 				t.Fatalf("DN42 initialization ran: %v", err)

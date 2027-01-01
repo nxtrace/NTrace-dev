@@ -20,6 +20,7 @@ import (
 
 type UDPTracer struct {
 	Config
+	ports     probePorts
 	wg        sync.WaitGroup
 	res       Result
 	ttlQueues map[int][]attemptPort
@@ -259,6 +260,7 @@ func (t *UDPTracer) matchWorker(ctx context.Context) {
 }
 
 func (t *UDPTracer) Execute() (res *Result, err error) {
+	defer t.ports.releaseAll()
 	// 初始化 ttlQueues、pending、sentAt 和 matchQ
 	t.ttlQueues = make(map[int][]attemptPort)
 	t.pending = make(map[attemptKey]struct{})
@@ -408,7 +410,7 @@ func (t *UDPTracer) handleICMPMessage(msg internal.ReceivedMessage, finish time.
 		return
 	}
 
-	header, err := util.GetICMPResponsePayload(data)
+	header, err := util.GetICMPResponsePayloadForProtocol(data, byte(layers.IPProtocolUDP))
 	if err != nil {
 		return
 	}
@@ -461,14 +463,6 @@ func (t *UDPTracer) acquireSendPermit(ctx context.Context, ttl, i int) (func(), 
 		return nil, true, nil
 	}
 	return release, false, nil
-}
-
-func (t *UDPTracer) resolveSourcePort() int {
-	if !probeRandomPortEnabled(t.Config) && t.SrcPort > 0 {
-		return t.SrcPort
-	}
-	_, srcPort := probeLocalIPPort(t.Config, t.SrcIP, "udp")
-	return srcPort
 }
 
 func (t *UDPTracer) buildUDPPacket(ttl, i, srcPort int) (int, *layers.IPv4, *layers.UDP, []byte) {
@@ -542,7 +536,10 @@ func (t *UDPTracer) send(ctx context.Context, s *internal.UDPSpec, ttl, i int) e
 	}
 	defer release()
 
-	srcPort := t.resolveSourcePort()
+	srcPort, err := t.ports.sourcePort(ctx, t.Config, t.SrcIP, UDPTrace)
+	if err != nil {
+		return err
+	}
 	seq, ipHeader, udpHeader, payload := t.buildUDPPacket(ttl, i, srcPort)
 	t.prepareDarwinSend(ttl, i, srcPort)
 	t.startSendTimeout(ctx, ttl, i, seq)

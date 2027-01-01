@@ -20,6 +20,7 @@ import (
 
 type UDPTracerIPv6 struct {
 	Config
+	ports     probePorts
 	wg        sync.WaitGroup
 	res       Result
 	pending   map[int]struct{}
@@ -213,6 +214,7 @@ func (t *UDPTracerIPv6) matchWorker(ctx context.Context) {
 }
 
 func (t *UDPTracerIPv6) Execute() (res *Result, err error) {
+	defer t.ports.releaseAll()
 	// 初始化 pending、sentAt 和 matchQ
 	t.pending = make(map[int]struct{})
 	t.sentAt = make(map[int]sentInfo)
@@ -337,7 +339,7 @@ func (t *UDPTracerIPv6) Execute() (res *Result, err error) {
 func (t *UDPTracerIPv6) handleICMPMessage(msg internal.ReceivedMessage, finish time.Time, data []byte) {
 	mpls := extractMPLS(msg, t.DisableMPLS)
 
-	header, err := util.GetICMPResponsePayload(data)
+	header, err := util.GetICMPResponsePayloadForProtocol(data, byte(layers.IPProtocolUDP))
 	if err != nil {
 		return
 	}
@@ -392,12 +394,10 @@ func (t *UDPTracerIPv6) send(ctx context.Context, s *internal.UDPSpec, ttl, i in
 	// 将 TTL 编码到高 8 位；将索引 i 编码到低 8 位
 	seq := (ttl << 8) | (i & 0xFF)
 
-	_, SrcPort := func() (net.IP, int) {
-		if !probeRandomPortEnabled(t.Config) && t.SrcPort > 0 {
-			return nil, t.SrcPort
-		}
-		return probeLocalIPPort(t.Config, t.SrcIP, "udp6")
-	}()
+	SrcPort, err := t.ports.sourcePort(ctx, t.Config, t.SrcIP, UDPTrace)
+	if err != nil {
+		return err
+	}
 
 	ipHeader := &layers.IPv6{
 		Version:      6,

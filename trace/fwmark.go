@@ -36,6 +36,9 @@ func PrepareProbeSourceConfig(method Method, cfg Config) (Config, error) {
 		return cfg, err
 	}
 	if !usesPolicyRouteSource(cfg) {
+		if cfg.IsolateSource {
+			return prepareSessionSource(method, cfg)
+		}
 		return cfg, nil
 	}
 	if err := ValidateFWMarkPlatform(cfg.FWMarkSet); err != nil {
@@ -79,12 +82,13 @@ func PrepareProbeSourceConfig(method Method, cfg Config) (Config, error) {
 			return cfg, wrapProbeSetupError(fmt.Errorf("probe route: cannot allocate source port"))
 		}
 		cfg.SrcPort = port
+		cfg.autoSrcPort = true
 	}
 	return cfg, nil
 }
 
 func resolveProbeSource(method Method, cfg *Config, source net.IP) (net.IP, error) {
-	if usesPolicyRouteSource(*cfg) {
+	if cfg.IsolateSource || usesPolicyRouteSource(*cfg) {
 		prepared, err := PrepareProbeSourceConfig(method, *cfg)
 		if err != nil {
 			return nil, err
@@ -92,10 +96,7 @@ func resolveProbeSource(method Method, cfg *Config, source net.IP) (net.IP, erro
 		*cfg = prepared
 		return net.ParseIP(cfg.SrcAddr), nil
 	}
-	proto := string(method)
-	if cfg.DstIP.To4() == nil {
-		proto += "6"
-	}
+	proto := probeProtocol(method, cfg.DstIP)
 	ip, _ := probeLocalIPPort(*cfg, source, proto)
 	return ip, nil
 }
@@ -104,20 +105,27 @@ func resolveProbeSource(method Method, cfg *Config, source net.IP) (net.IP, erro
 // connect or traffic, and no access to the legacy source/port cache.
 func probeLocalIPPort(cfg Config, source net.IP, proto string) (net.IP, int) {
 	if !usesPolicyRouteSource(cfg) {
+		if cfg.IsolateSource {
+			return util.SessionIPPort(cfg.DstIP, source, proto)
+		}
 		if cfg.DstIP.To4() == nil {
 			return util.LocalIPPortv6(cfg.DstIP, source, proto)
 		}
 		return util.LocalIPPort(cfg.DstIP, source, proto)
 	}
+	return bindProbePort(source, proto, 0)
+}
+
+func bindProbePort(source net.IP, proto string, port int) (net.IP, int) {
 	if strings.HasPrefix(proto, "tcp") {
-		conn, err := net.ListenTCP(proto, &net.TCPAddr{IP: source})
+		conn, err := net.ListenTCP(proto, &net.TCPAddr{IP: source, Port: port})
 		if err != nil {
 			return nil, -1
 		}
 		defer func() { _ = conn.Close() }()
 		return source, conn.Addr().(*net.TCPAddr).Port
 	}
-	conn, err := net.ListenUDP(proto, &net.UDPAddr{IP: source})
+	conn, err := net.ListenUDP(proto, &net.UDPAddr{IP: source, Port: port})
 	if err != nil {
 		return nil, -1
 	}
@@ -125,9 +133,9 @@ func probeLocalIPPort(cfg Config, source net.IP, proto string) (net.IP, int) {
 	return source, conn.LocalAddr().(*net.UDPAddr).Port
 }
 
-// Policy-routed sessions derive random-port selection from their own configuration.
+// Deploy and policy-routed sessions derive random-port selection from their own configuration.
 func probeRandomPortEnabled(cfg Config) bool {
-	if usesPolicyRouteSource(cfg) {
+	if cfg.IsolateSource || usesPolicyRouteSource(cfg) {
 		return util.EnvRandomPort || cfg.SrcPort == -1
 	}
 	return util.RandomPortEnabled()

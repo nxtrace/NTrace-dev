@@ -13,7 +13,7 @@ import (
 	"github.com/nxtrace/NTrace-core/wshandle"
 )
 
-// NextTrace API v3 uses the process-wide WsConn supervisor for serialized
+// NextTrace API v3 uses a managed WsConn supervisor for serialized
 // writes and generation-bound request delivery. A receiver is owned by each
 // MsgReceiveCh identity so replacing the global connection cannot create two
 // consumers for the same stream or move an old response onto a new stream.
@@ -181,13 +181,19 @@ func deliverGeo(ch chan IPGeoData, geo IPGeoData) {
 
 // NextTraceAPIV3GeoIP queries the NextTrace API v3 WebSocket service.
 func NextTraceAPIV3GeoIP(ip string, timeout time.Duration, lang string, maptrace bool) (*IPGeoData, error) {
+	conn := getNextTraceAPIV3WSConn()
+	// Only the legacy connection delivers unsolicited messages via IPPools.
+	nextTraceAPIV3Receivers.ensure(conn)
+	return nextTraceAPIV3GeoIP(conn, ip, timeout)
+}
+
+func nextTraceAPIV3GeoIP(wsConn *wshandle.WsConn, ip string, timeout time.Duration) (*IPGeoData, error) {
 	// TODO: 根据lang的值请求中文/英文API
 	// TODO: 根据maptrace的值决定是否请求经纬度信息
 	if timeout < 2*time.Second {
 		timeout = 2 * time.Second
 	}
 
-	wsConn := getNextTraceAPIV3WSConn()
 	if wsConn == nil {
 		return &IPGeoData{}, errors.New("TimeOut")
 	}
@@ -201,9 +207,6 @@ func NextTraceAPIV3GeoIP(ip string, timeout time.Duration, lang string, maptrace
 		return &IPGeoData{}, err
 	}
 
-	// Keep one consumer on the compatibility stream for unsolicited or legacy
-	// messages. Bound responses are delivered directly by the supervisor.
-	nextTraceAPIV3Receivers.ensure(wsConn)
 	response, err := requestNextTraceAPIV3IPFn(waitCtx, wsConn, ip)
 	if err == nil {
 		_, geo := parseNextTraceAPIV3Message(response)

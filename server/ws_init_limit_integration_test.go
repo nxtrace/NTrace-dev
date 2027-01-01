@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"github.com/nxtrace/NTrace-core/trace"
+	"github.com/nxtrace/NTrace-core/util"
 )
 
 func TestTraceWebsocketInitMessageSizeBoundary(t *testing.T) {
@@ -21,11 +22,11 @@ func TestTraceWebsocketInitMessageSizeBoundary(t *testing.T) {
 
 	oldLookup := traceDomainLookupFn
 	oldTraceroute := traceTracerouteFn
-	oldEnsure := ensureNextTraceAPIV3ConnectionFn
+	oldEnsure := beginAPISession
 	defer func() {
 		traceDomainLookupFn = oldLookup
 		traceTracerouteFn = oldTraceroute
-		ensureNextTraceAPIV3ConnectionFn = oldEnsure
+		beginAPISession = oldEnsure
 	}()
 
 	traceDomainLookupFn = func(context.Context, string, string, string, bool) (net.IP, error) {
@@ -36,7 +37,7 @@ func TestTraceWebsocketInitMessageSizeBoundary(t *testing.T) {
 		tracerCalls.Add(1)
 		return &trace.Result{}, nil
 	}
-	ensureNextTraceAPIV3ConnectionFn = func() {}
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() { return func() {} }
 
 	router := gin.New()
 	router.GET("/ws", traceWebsocketHandler)

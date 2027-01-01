@@ -36,6 +36,9 @@ type Config struct {
 	SrcAddr          string
 	SrcPort          int
 	SourceDevice     string
+	IsolateSource    bool // Deploy sessions own their source selection and reply matching.
+	flowReserved     bool
+	autoSrcPort      bool // Source selection may allocate a port before flow reservation.
 	FWMark           uint32
 	FWMarkSet        bool
 	BeginHop         int
@@ -347,6 +350,13 @@ func Traceroute(method Method, config Config) (*Result, error) {
 	normalizeICMPMode(&config)
 	deriveMaxAttempts(&config)
 
+	release, err := config.reserveProbeFlow(config.Context, method)
+	if err != nil {
+		return &Result{}, err
+	}
+	if release != nil {
+		defer release()
+	}
 	tracer, err := selectTracer(method, config)
 	if err != nil {
 		return &Result{}, err
@@ -372,7 +382,7 @@ func normalizeRuntimeConfig(config *Config) {
 	if config == nil {
 		return
 	}
-	if config.SourceDevice == "" && util.SrcDev != "" {
+	if !config.IsolateSource && config.SourceDevice == "" && util.SrcDev != "" {
 		config.SourceDevice = util.SrcDev
 	}
 }

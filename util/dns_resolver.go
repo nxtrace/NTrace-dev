@@ -95,6 +95,26 @@ func SetGeoDNSFallback(enabled bool) {
 	geoFallback = enabled
 }
 
+// RequestGeoDNSPolicy treats an empty resolver as system DNS, even if the CLI uses DoT.
+func RequestGeoDNSPolicy(dotServer string) GeoDNSPolicy {
+	return NewGeoDNSPolicy(dotServer, CurrentGeoDNSPolicy().Fallback())
+}
+
+type geoDNSPolicyKey struct{}
+
+func WithGeoDNSPolicy(ctx context.Context, policy GeoDNSPolicy) context.Context {
+	return context.WithValue(ctx, geoDNSPolicyKey{}, policy)
+}
+
+func GeoDNSPolicyFromContext(ctx context.Context) GeoDNSPolicy {
+	if ctx != nil {
+		if policy, ok := ctx.Value(geoDNSPolicyKey{}).(GeoDNSPolicy); ok {
+			return policy
+		}
+	}
+	return CurrentGeoDNSPolicy()
+}
+
 // CurrentGeoDNSPolicy returns one consistent snapshot of the active Geo DNS policy.
 func CurrentGeoDNSPolicy() GeoDNSPolicy {
 	geoMu.RLock()
@@ -176,7 +196,7 @@ func getGeoDNSConfig() (dotServer string, fallback bool) {
 //  3. DoT 失败且 fallback=true 时，回退系统 DNS。
 //  4. 全部失败才返回 error。
 func LookupHostForGeo(ctx context.Context, host string) ([]net.IP, error) {
-	return LookupHostForGeoWithPolicy(ctx, host, CurrentGeoDNSPolicy())
+	return LookupHostForGeoWithPolicy(ctx, host, GeoDNSPolicyFromContext(ctx))
 }
 
 // LookupHostForGeoWithPolicy resolves host with one immutable Geo DNS policy.

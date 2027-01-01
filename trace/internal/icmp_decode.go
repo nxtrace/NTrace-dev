@@ -363,7 +363,11 @@ func extractEmbeddedDstIP(ipVersion int, data []byte) (net.IP, bool) {
 }
 
 func extractEmbeddedICMPSeq(data []byte, echoID int) (int, bool) {
-	header, err := util.GetICMPResponsePayload(data)
+	protocol := byte(1) // ICMPv4
+	if len(data) > 0 && data[0]>>4 == 6 {
+		protocol = 58 // ICMPv6
+	}
+	header, err := util.GetICMPResponsePayloadForProtocol(data, protocol)
 	if err != nil {
 		return 0, false
 	}

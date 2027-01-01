@@ -35,6 +35,7 @@ type wsWriteJob struct {
 	requestIP  string
 	requestCtx context.Context
 	stopCancel func() bool
+	finished   chan struct{}
 	awaitReply bool
 	progress   *wsWriteProgress
 	reply      chan<- string
@@ -94,6 +95,7 @@ type WsConn struct {
 	apiHost          string
 	apiPort          string
 	apiFastIP        string
+	credentials      *sessionCredentials
 	syncFirstAttempt bool
 }
 
@@ -188,10 +190,11 @@ var wsGetFastIPFn = util.GetFastIPWithContext
 var wsGetTokenFn = pow.GetTokenWithContext
 
 type wsEndpoint struct {
-	host   string
-	port   string
-	fastIP string
-	direct bool
+	credentials *sessionCredentials
+	host        string
+	port        string
+	fastIP      string
+	direct      bool
 }
 
 func normalizeContext(ctx context.Context) context.Context {
@@ -356,7 +359,10 @@ func initWsConnBase(ctx context.Context) (context.Context, chan os.Signal, wsEnd
 	interrupt := make(chan os.Signal, 1)
 	signal.Notify(interrupt, os.Interrupt)
 
-	ctx = normalizeContext(ctx)
+	return normalizeContext(ctx), interrupt, apiEndpoint()
+}
+
+func apiEndpoint() wsEndpoint {
 	targetHost, targetPort := util.GetHostAndPort()
 	endpoint := wsEndpoint{
 		host: targetHost,
@@ -368,7 +374,7 @@ func initWsConnBase(ctx context.Context) (context.Context, chan os.Signal, wsEnd
 		endpoint.host = "api.nxtrace.org"
 	}
 
-	return ctx, interrupt, endpoint
+	return endpoint
 }
 
 func createWsConn(ctx context.Context) *WsConn {

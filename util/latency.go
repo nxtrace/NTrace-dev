@@ -22,10 +22,16 @@ type ResponseInfo struct {
 }
 
 var (
-	timeout       = 5 * time.Second
-	fastIPCacheMu sync.RWMutex
+	timeout        = 5 * time.Second
+	fastIPCacheMu  sync.RWMutex
+	fastIPCacheKey fastIPKey
 )
 var FastIpCache = ""
+
+type fastIPKey struct {
+	policy       GeoDNSPolicy
+	domain, port string
+}
 
 var (
 	fastIPLookupHostFn = LookupHostForGeo
@@ -61,6 +67,15 @@ func GetFastIPCache() string {
 	return FastIpCache
 }
 
+func GetFastIPCacheForEndpoint(policy GeoDNSPolicy, domain, port string) string {
+	fastIPCacheMu.RLock()
+	defer fastIPCacheMu.RUnlock()
+	if key := fastIPCacheKey; policy != key.policy || (key.domain != "" && (key.domain != domain || key.port != port)) {
+		return ""
+	}
+	return FastIpCache
+}
+
 func GetFastIPMetaCache() FastIPMeta {
 	fastIPCacheMu.RLock()
 	defer fastIPCacheMu.RUnlock()
@@ -68,7 +83,12 @@ func GetFastIPMetaCache() FastIPMeta {
 }
 
 func SetFastIPCacheState(ip string, meta FastIPMeta) {
+	setFastIPCacheState(ip, meta, fastIPKey{policy: CurrentGeoDNSPolicy()})
+}
+
+func setFastIPCacheState(ip string, meta FastIPMeta, key fastIPKey) {
 	fastIPCacheMu.Lock()
+	fastIPCacheKey = key
 	FastIpCache = ip
 	FastIPMetaCache = meta
 	fastIPCacheMu.Unlock()
@@ -82,13 +102,14 @@ func GetFastIPWithContext(ctx context.Context, domain string, port string, enabl
 	if proxyUrl != nil {
 		return "api.nxtrace.org", nil
 	}
-	if cachedIP := GetFastIPCache(); cachedIP != "" {
+	policy := GeoDNSPolicyFromContext(ctx)
+	if cachedIP := GetFastIPCacheForEndpoint(policy, domain, port); cachedIP != "" {
 		return cachedIP, nil
 	}
 
 	var ips []net.IP
 	var err error
-	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
+	lookupCtx, cancel := context.WithTimeout(WithGeoDNSPolicy(ctx, policy), timeout)
 	defer cancel()
 	if domain == "api.nxtrace.org" {
 		ips, err = fastIPLookupHostFn(lookupCtx, "api.nxtrace.org")
@@ -107,9 +128,11 @@ func GetFastIPWithContext(ctx context.Context, domain string, port string, enabl
 		ips = defaultFastIPCandidates()
 	}
 
+	probeCtx, stopProbes := context.WithCancel(ctx)
+	defer stopProbes()
 	results := make(chan ResponseInfo, len(ips))
 	for _, ip := range ips {
-		go fastIPCheckLatency(ctx, domain, ip.String(), port, results)
+		go fastIPCheckLatency(probeCtx, domain, ip.String(), port, results)
 	}
 
 	var result ResponseInfo
@@ -133,7 +156,7 @@ func GetFastIPWithContext(ctx context.Context, domain string, port string, enabl
 		Latency:  result.Latency,
 		NodeName: strings.TrimSpace(result.Content),
 	}
-	SetFastIPCacheState(result.IP, meta)
+	setFastIPCacheState(result.IP, meta, fastIPKey{policy, domain, port})
 
 	if enableOutput && !SuppressFastIPOutput {
 		_, _ = fmt.Fprintf(color.Output, "%s preferred API IP - %s - %s - %s",
@@ -173,6 +196,7 @@ func checkLatencyWithContext(ctx context.Context, domain string, ip string, port
 			ServerName: domain,
 		},
 		TLSHandshakeTimeout: timeout,
+		DisableKeepAlives:   true,
 	}
 
 	client := &http.Client{
