@@ -63,7 +63,12 @@ func lookupGeoData(ctx context.Context, target string, cfg *speedconfig.Config) 
 	if cfg == nil {
 		return nil, fmt.Errorf("nil speed config")
 	}
-	descriptor := ipgeo.GetSourceDescriptorWithGeoDNS(defaultSpeedGeoSourceProvider, cfg.DotServer)
+	var descriptor ipgeo.SourceDescriptor
+	if cfg.MetadataSource != nil {
+		descriptor = *cfg.MetadataSource
+	} else {
+		descriptor = ipgeo.GetSourceDescriptorWithGeoDNS(defaultSpeedGeoSourceProvider, cfg.DotServer)
+	}
 	return trace.LookupIPGeoWithDescriptor(ctx, descriptor, cfg.Language, false, defaultSpeedGeoLookupRetryCount, target)
 }
 

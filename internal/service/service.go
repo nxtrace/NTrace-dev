@@ -277,6 +277,14 @@ func (s *Service) SpeedTest(ctx context.Context, req SpeedTestRequest) (SpeedTes
 	if err != nil {
 		return SpeedTestResponse{}, err
 	}
+	if !cfg.NoMetadata {
+		descriptor := ipgeo.RequestSourceSession(ipgeo.NextTraceAPIProvider, cfg.DotServer, "").Current()
+		cfg.MetadataSource = &descriptor
+		if descriptor.Backend == ipgeo.SourceBackendNextTraceAPIV3 {
+			_, release := wshandle.AcquireSession(util.RequestGeoDNSPolicy(cfg.DotServer), "")
+			defer release()
+		}
+	}
 	return SpeedTestResponse{
 		Result: speedrunner.Run(ctx, cfg, nil, false),
 		Parameters: ParameterBoundaries{
