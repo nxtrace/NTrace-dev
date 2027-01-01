@@ -12,6 +12,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/tsosunchia/powclient"
+
+	"github.com/nxtrace/NTrace-core/util"
 )
 
 func TestGetToken(t *testing.T) {
@@ -57,6 +59,30 @@ func TestGetToken(t *testing.T) {
 	fmt.Println("token:", token)
 	assert.NoError(t, err, "GetToken() returned an error")
 	assert.Equal(t, wantToken, token)
+}
+
+func TestGetTokenWithContextResolvesCustomProviderWithRequestDoT(t *testing.T) {
+	oldLookup, oldRetToken := lookupTokenHost, retTokenFn
+	t.Cleanup(func() { lookupTokenHost, retTokenFn = oldLookup, oldRetToken })
+
+	const host = "pow.example.test"
+	policy := util.RequestGeoDNSPolicy("google")
+	lookupTokenHost = func(ctx context.Context, name string) ([]net.IP, error) {
+		assert.Equal(t, host, name)
+		assert.Equal(t, policy, util.GeoDNSPolicyFromContext(ctx))
+		return []net.IP{net.ParseIP("2001:db8::42")}, nil
+	}
+	retTokenFn = func(params *powclient.GetTokenParams) (string, error) {
+		assert.Equal(t, "https://[2001:db8::42]:8443/v3/challenge", params.BaseUrl)
+		assert.Equal(t, host, params.Host)
+		assert.Equal(t, host, params.SNI)
+		return "test-token", nil
+	}
+
+	ctx := util.WithGeoDNSPolicy(t.Context(), policy)
+	token, err := GetTokenWithContext(ctx, host, host, "8443")
+	assert.NoError(t, err)
+	assert.Equal(t, "test-token", token)
 }
 
 func TestGetTokenIntegration(t *testing.T) {
