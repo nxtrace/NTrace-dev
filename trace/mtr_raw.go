@@ -71,6 +71,13 @@ var mtrRawTracerouteFn = Traceroute
 // When opts.HopInterval > 0, uses per-hop scheduling (each TTL independent);
 // otherwise uses legacy round-based scheduling for backward compatibility.
 func RunMTRRaw(ctx context.Context, method Method, cfg Config, opts MTRRawOptions, onRecord MTRRawOnRecord) error {
+	release, err := cfg.reserveProbeFlow(ctx, method)
+	if err != nil {
+		return err
+	}
+	if release != nil {
+		defer release()
+	}
 	if opts.HopInterval > 0 {
 		return runMTRRawPerHop(ctx, method, cfg, opts, onRecord)
 	}

@@ -224,6 +224,13 @@ func (t *ICMPTracer) Execute() (res *Result, err error) {
 	if !t.ICMPUnprivileged {
 		// 初始化 Echo.ID
 		t.initEchoID()
+		if t.IsolateSource {
+			t.echoID, err = reserveEchoID(t.DstIP, t.echoID)
+			if err != nil {
+				return nil, err
+			}
+			defer releaseEchoID(t.DstIP, t.echoID)
+		}
 
 		// 初始化 pending、sentAt 和 matchQ
 		t.pending = make(map[int]struct{})

@@ -1,0 +1,174 @@
+package trace
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"sync"
+
+	"github.com/nxtrace/NTrace-core/util"
+)
+
+func prepareSessionSource(method Method, cfg Config) (Config, error) {
+	src := net.ParseIP(cfg.SrcAddr)
+	if cfg.SrcAddr != "" && (src == nil || (src.To4() == nil) != (cfg.DstIP.To4() == nil)) {
+		return cfg, wrapProbeSetupError(fmt.Errorf("invalid source address %q for %s", cfg.SrcAddr, cfg.DstIP))
+	}
+	autoPort := method != ICMPTrace && cfg.SrcPort == 0 && !probeRandomPortEnabled(cfg)
+	if src != nil && !autoPort {
+		return cfg, nil
+	}
+	proto := probeProtocol(method, cfg.DstIP)
+	ip, port := util.SessionIPPort(cfg.DstIP, src, proto)
+	if ip == nil {
+		return cfg, wrapProbeSetupError(fmt.Errorf("cannot determine local source for %s", cfg.DstIP))
+	}
+	cfg.SrcAddr = ip.String()
+	if autoPort {
+		cfg.SrcPort = port
+	}
+	return cfg, nil
+}
+
+// Raw sockets can see replies for other sessions. Match the fields available
+// to the decoders: target and echo ID, or target, protocol and both ports.
+type probeFlow struct {
+	method           Method
+	target           string
+	dstPort, srcPort int
+}
+
+var activeProbeFlows sync.Map // TCP/UDP probeFlow -> chan struct{} closed on release
+
+func (key probeFlow) tryReserve() (release func(), busy <-chan struct{}) {
+	done := make(chan struct{})
+	if prev, loaded := activeProbeFlows.LoadOrStore(key, done); loaded {
+		return nil, prev.(chan struct{})
+	}
+	return func() {
+		activeProbeFlows.Delete(key)
+		close(done)
+	}, nil
+}
+
+func (cfg *Config) reserveProbeFlow(ctx context.Context, method Method) (func(), error) {
+	if !cfg.IsolateSource || cfg.flowReserved || method == ICMPTrace {
+		return nil, nil
+	}
+	if cfg.SrcPort < -1 || cfg.SrcPort > 65535 || cfg.DstPort < 1 || cfg.DstPort > 65535 {
+		return nil, wrapProbeSetupError(fmt.Errorf("invalid probe ports %d -> %d", cfg.SrcPort, cfg.DstPort))
+	}
+	if probeRandomPortEnabled(*cfg) {
+		return nil, nil
+	}
+	auto := cfg.SrcPort == 0
+	prepared, err := PrepareProbeSourceConfig(method, *cfg)
+	if err != nil {
+		return nil, err
+	}
+	*cfg = prepared
+	key := probeFlow{method, cfg.DstIP.String(), cfg.DstPort, cfg.SrcPort}
+	for {
+		if ctx != nil && ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		release, busy := key.tryReserve()
+		if busy == nil {
+			// MTR's per-TTL traceroutes share the outer session's reservation.
+			cfg.flowReserved = true
+			return release, nil
+		}
+		if auto {
+			port, release, err := reserveEphemeralPort(*cfg, net.ParseIP(cfg.SrcAddr), method)
+			if err != nil {
+				return nil, err
+			}
+			cfg.SrcPort, cfg.flowReserved = port, true
+			return release, nil
+		}
+		select {
+		case <-busy:
+		case <-ctxDoneChan(ctx):
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// Each tracer releases its random ports after all senders and listeners join.
+// Cancellation alone can race a final write on the old socket.
+type probePorts struct {
+	mu       sync.Mutex
+	releases []func()
+}
+
+func (p *probePorts) releaseAll() {
+	for _, release := range p.releases {
+		release()
+	}
+	p.releases = nil
+}
+
+func (p *probePorts) sourcePort(cfg Config, src net.IP, method Method) (int, error) {
+	if !probeRandomPortEnabled(cfg) && cfg.SrcPort > 0 {
+		return cfg.SrcPort, nil
+	}
+	if cfg.IsolateSource {
+		port, release, err := reserveEphemeralPort(cfg, src, method)
+		if err != nil {
+			return 0, err
+		}
+		p.mu.Lock()
+		p.releases = append(p.releases, release)
+		p.mu.Unlock()
+		return port, nil
+	}
+	_, port := probeLocalIPPort(cfg, src, probeProtocol(method, cfg.DstIP))
+	return port, nil
+}
+
+func probeProtocol(method Method, dst net.IP) string {
+	if dst.To4() == nil {
+		return string(method) + "6"
+	}
+	return string(method)
+}
+
+func reserveEphemeralPort(cfg Config, src net.IP, method Method) (int, func(), error) {
+	// A raw probe does not retain a kernel port binding. Retry if the OS
+	// suggested a port still being matched by another active trace.
+	key := probeFlow{method: method, target: cfg.DstIP.String(), dstPort: cfg.DstPort}
+	for range 8 {
+		_, port := probeLocalIPPort(cfg, src, probeProtocol(method, cfg.DstIP))
+		if port <= 0 {
+			break
+		}
+		key.srcPort = port
+		if release, busy := key.tryReserve(); busy == nil {
+			return port, release, nil
+		}
+	}
+	return 0, nil, wrapProbeSetupError(fmt.Errorf("cannot allocate a source port for %s", cfg.DstIP))
+}
+
+type echoKey struct {
+	target string
+	id     int
+}
+
+var activeEchoIDs sync.Map
+
+func reserveEchoID(dst net.IP, candidate int) (int, error) {
+	key := echoKey{target: dst.String()}
+	for range 1 << 16 {
+		key.id = candidate
+		if _, busy := activeEchoIDs.LoadOrStore(key, struct{}{}); !busy {
+			return candidate, nil
+		}
+		candidate = (candidate + 1) & 0xffff
+	}
+	return 0, wrapProbeSetupError(fmt.Errorf("no available ICMP echo ID for %s", dst))
+}
+
+func releaseEchoID(dst net.IP, id int) {
+	activeEchoIDs.Delete(echoKey{dst.String(), id})
+}

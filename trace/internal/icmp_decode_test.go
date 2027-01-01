@@ -22,6 +22,7 @@ func mustMarshalICMP(t *testing.T, message icmp.Message) []byte {
 func buildIPv4InnerPacket(dstIP net.IP, echoID, seq int) []byte {
 	packet := make([]byte, 28)
 	packet[0] = 0x45
+	packet[9] = 1
 	copy(packet[16:20], dstIP.To4())
 	binary.BigEndian.PutUint16(packet[24:26], uint16(echoID))
 	binary.BigEndian.PutUint16(packet[26:28], uint16(seq))
@@ -36,6 +37,19 @@ func buildIPv6InnerPacket(dstIP net.IP, echoID, seq int) []byte {
 	binary.BigEndian.PutUint16(packet[44:46], uint16(echoID))
 	binary.BigEndian.PutUint16(packet[46:48], uint16(seq))
 	return packet
+}
+
+func TestExtractEmbeddedICMPSeqRejectsOtherProtocols(t *testing.T) {
+	// The UDP length/checksum and TCP sequence can look like an Echo ID/sequence.
+	udp := buildIPv4InnerPacket(net.ParseIP("192.0.2.1"), 8, 11)
+	udp[9] = 17
+	tcp := buildIPv6InnerPacket(net.ParseIP("2001:db8::1"), 8, 11)
+	tcp[6] = 6
+	for name, packet := range map[string][]byte{"UDPv4": udp, "TCPv6": tcp} {
+		if seq, ok := extractEmbeddedICMPSeq(packet, 8); ok {
+			t.Errorf("%s matched ICMP echo sequence %d", name, seq)
+		}
+	}
 }
 
 func TestMatchSocketICMPEchoReplyIPv4(t *testing.T) {
