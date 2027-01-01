@@ -73,12 +73,46 @@ func (c *IPDBOneTokenCache) SetToken(token string, expiresIn time.Duration) {
 
 // IPDBOneClient handles communication with IPDB.One API
 type IPDBOneClient struct {
-	config          *IPDBOneConfig
+	config     *IPDBOneConfig
+	httpClient *http.Client
+	authPool   *ipdbOneAuthPool
+	*ipdbOneAuth
+}
+
+type ipdbOneAuth struct {
+	geoDNSPolicy    util.GeoDNSPolicy
 	tokenCache      *IPDBOneTokenCache
 	tokenGroup      *singleflight.Group
-	geoDNSPolicy    util.GeoDNSPolicy
 	tokenHTTPClient *http.Client
-	httpClient      *http.Client
+}
+
+// Clones share credentials only within one base client and DNS policy.
+// Bound the number of custom resolvers retained after requests finish.
+type ipdbOneAuthPool struct {
+	mu      sync.Mutex
+	entries []*ipdbOneAuth
+}
+
+func (p *ipdbOneAuthPool) forPolicy(policy util.GeoDNSPolicy) *ipdbOneAuth {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, auth := range p.entries {
+		if auth.geoDNSPolicy == policy {
+			return auth
+		}
+	}
+	auth := &ipdbOneAuth{
+		geoDNSPolicy:    policy,
+		tokenCache:      &IPDBOneTokenCache{},
+		tokenGroup:      &singleflight.Group{},
+		tokenHTTPClient: util.NewSharedGeoHTTPClientWithPolicy(0, policy),
+	}
+	const maxPolicies = 32
+	if len(p.entries) == maxPolicies {
+		p.entries = p.entries[1:]
+	}
+	p.entries = append(p.entries, auth)
+	return auth
 }
 
 type ipdbOneTokenFlightDeadlineError struct {
@@ -97,14 +131,12 @@ func (e *ipdbOneTokenFlightDeadlineError) Unwrap() error {
 // NewIPDBOneClient creates a new client for IPDB.One with default configuration
 func NewIPDBOneClient() *IPDBOneClient {
 	policy := util.CurrentGeoDNSPolicy()
-	httpClient := util.NewSharedGeoHTTPClientWithPolicy(ipdbOneDefaultTimeout, policy)
+	pool := &ipdbOneAuthPool{}
 	return &IPDBOneClient{
-		config:          GetDefaultConfig(),
-		tokenCache:      &IPDBOneTokenCache{},
-		tokenGroup:      &singleflight.Group{},
-		geoDNSPolicy:    policy,
-		tokenHTTPClient: util.NewSharedGeoHTTPClientWithPolicy(0, policy),
-		httpClient:      httpClient,
+		config:      GetDefaultConfig(),
+		authPool:    pool,
+		ipdbOneAuth: pool.forPolicy(policy),
+		httpClient:  util.NewSharedGeoHTTPClientWithPolicy(ipdbOneDefaultTimeout, policy),
 	}
 }
 
@@ -121,10 +153,7 @@ func (c *IPDBOneClient) cloneWithPolicy(timeout time.Duration, policy util.GeoDN
 	}
 	clone := *c
 	if policy != c.geoDNSPolicy {
-		clone.geoDNSPolicy = policy
-		clone.tokenCache = &IPDBOneTokenCache{}
-		clone.tokenGroup = &singleflight.Group{}
-		clone.tokenHTTPClient = util.NewSharedGeoHTTPClientWithPolicy(0, policy)
+		clone.ipdbOneAuth = c.authPool.forPolicy(policy)
 	}
 	clone.httpClient = util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
 	return &clone

@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nxtrace/NTrace-core/util"
 )
 
 type ipdbOneRoundTripFunc func(*http.Request) (*http.Response, error)
@@ -378,6 +380,24 @@ func TestIPDBOneCloneSharesTokenState(t *testing.T) {
 	client.tokenCache.SetToken("cached-token", 30*time.Second)
 	if got := clone.tokenCache.GetToken(); got != "cached-token" {
 		t.Fatalf("clone cached token = %q, want cached-token", got)
+	}
+}
+
+func TestIPDBOneCloneSharesTokenStatePerDNSPolicy(t *testing.T) {
+	defer util.SetGeoDNSResolver(util.CurrentGeoDNSResolver())
+	util.SetGeoDNSResolver("")
+	base := NewIPDBOneClient()
+	policy := util.NewGeoDNSPolicy("google", true)
+	first := base.cloneWithPolicy(time.Second, policy)
+	other := base.cloneWithPolicy(time.Second, util.NewGeoDNSPolicy("cloudflare", true))
+	second := base.cloneWithPolicy(2*time.Second, policy)
+	if first.tokenCache != second.tokenCache || first.tokenGroup != second.tokenGroup {
+		t.Error("clones with the same DNS policy did not share token state")
+	}
+	for _, client := range []*IPDBOneClient{base, other} {
+		if first.tokenCache == client.tokenCache || first.tokenGroup == client.tokenGroup {
+			t.Error("different DNS policies shared token state")
+		}
 	}
 }
 
