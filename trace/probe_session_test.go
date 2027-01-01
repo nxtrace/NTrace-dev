@@ -8,6 +8,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nxtrace/NTrace-core/trace/internal"
 	"github.com/nxtrace/NTrace-core/util"
 )
 
@@ -72,6 +73,57 @@ func TestProbeFlowConflictWaitsAndHonorsCancellation(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestProbeFlowCoordinatesMTUAndUDPPorts(t *testing.T) {
+	const basePort = 33434
+	ip := net.IPv4(127, 0, 0, 1)
+	conn, releaseMTU, err := internal.ListenMTUUDP(t.Context(), ip, ip, 0, basePort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := conn.LocalAddr().(*net.UDPAddr).Port
+	requireMTUWait := func() {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Millisecond)
+		defer cancel()
+		other, release, err := internal.ListenMTUUDP(ctx, ip, ip, port, basePort)
+		if other != nil {
+			_ = other.Close()
+		}
+		if release != nil {
+			release()
+		}
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("conflicting MTU listen returned %v, want deadline exceeded", err)
+		}
+	}
+	requireMTUWait()
+	key := probeFlow{UDPTrace, ip.String(), basePort + 1, port}
+	unlock, busy := key.tryReserve()
+	if unlock != nil {
+		unlock()
+		t.Error("UDP reserved a destination port inside the active MTU range")
+	}
+	select {
+	case <-busy:
+		t.Error("UDP waiter released while MTU was active")
+	default:
+	}
+	_ = conn.Close()
+	releaseMTU()
+	select {
+	case <-busy:
+	default:
+		t.Fatal("UDP waiter not released after MTU shutdown")
+	}
+
+	releaseUDP, busy := key.tryReserve()
+	if busy != nil {
+		t.Fatal("UDP flow still blocked after MTU shutdown")
+	}
+	defer releaseUDP()
+	requireMTUWait()
 }
 
 func TestSessionSourceIgnoresCLICacheAndPortFlag(t *testing.T) {
@@ -150,12 +202,18 @@ func TestProbeFlowDynamicPortSkipsReservedAndBound(t *testing.T) {
 		t.Fatal(err)
 	}
 	key.srcPort = port
-	_, reserved := activeProbeFlows.Load(key)
+	unexpected, blocked := key.tryReserve()
 	release()
-	if port < start+2 || port > 65535 || !reserved {
-		t.Fatalf("port = %d, reserved = %v, want a reservation after %d", port, reserved, start+1)
+	if unexpected != nil {
+		unexpected()
+		t.Fatal("dynamic port was not reserved")
 	}
-	if _, held := activeProbeFlows.Load(key); held {
+	if port < start+2 || port > 65535 {
+		t.Fatalf("port = %d, want a reservation after %d", port, start+1)
+	}
+	select {
+	case <-blocked:
+	default:
 		t.Fatalf("port %d still reserved after release", port)
 	}
 }

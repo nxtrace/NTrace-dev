@@ -14,49 +14,50 @@ import (
 )
 
 type socketProber struct {
-	ipVersion int
-	dstIP     net.IP
-	dstPort   int
-	srcPort   int
-	udp       *net.UDPConn
-	icmp      net.PacketConn
-	udp4      *ipv4.PacketConn
-	udp6      *ipv6.PacketConn
-	sendMu    sync.Mutex
+	ipVersion   int
+	dstIP       net.IP
+	dstPort     int
+	srcPort     int
+	udp         *net.UDPConn
+	releasePort func()
+	icmp        net.PacketConn
+	udp4        *ipv4.PacketConn
+	udp6        *ipv6.PacketConn
+	sendMu      sync.Mutex
 }
 
 var ErrWinDivertUnavailable = errors.New("windivert capture unavailable")
 
-func newSocketProber(cfg Config) (*socketProber, error) {
-	network := "udp4"
+func newSocketProber(ctx context.Context, cfg Config) (*socketProber, error) {
 	icmpNetwork := "ip4:icmp"
 	if cfg.ipVersion() == 6 {
-		network = "udp6"
 		icmpNetwork = "ip6:ipv6-icmp"
 	}
 
-	localAddr := &net.UDPAddr{IP: cfg.SrcIP, Port: cfg.SrcPort}
-	udpConn, err := net.ListenUDP(network, localAddr)
+	udpConn, release, err := traceinternal.ListenMTUUDP(ctx, cfg.SrcIP, cfg.DstIP, cfg.SrcPort, probeDstPort(cfg.DstPort, 1))
 	if err != nil {
 		return nil, err
 	}
 	if err := configurePMTUSocket(udpConn, cfg.ipVersion()); err != nil {
 		udpConn.Close()
+		release()
 		return nil, err
 	}
 
 	icmpConn, err := traceinternal.ListenPacket(icmpNetwork, cfg.SrcIP.String())
 	if err != nil {
 		udpConn.Close()
+		release()
 		return nil, err
 	}
 
 	prober := &socketProber{
-		ipVersion: cfg.ipVersion(),
-		dstIP:     append(net.IP(nil), cfg.DstIP...),
-		dstPort:   cfg.DstPort,
-		udp:       udpConn,
-		icmp:      icmpConn,
+		ipVersion:   cfg.ipVersion(),
+		dstIP:       append(net.IP(nil), cfg.DstIP...),
+		dstPort:     cfg.DstPort,
+		udp:         udpConn,
+		releasePort: release,
+		icmp:        icmpConn,
 	}
 	if addr, ok := udpConn.LocalAddr().(*net.UDPAddr); ok && addr != nil {
 		prober.srcPort = addr.Port
@@ -77,6 +78,7 @@ func (p *socketProber) Close() error {
 		_ = p.icmp.Close()
 	}
 	if p.udp != nil {
+		defer p.releasePort()
 		return p.udp.Close()
 	}
 	return nil

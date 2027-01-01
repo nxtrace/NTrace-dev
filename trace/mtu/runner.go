@@ -44,7 +44,7 @@ func RunStream(ctx context.Context, cfg Config, sink StreamSink) (*Result, error
 	if err != nil {
 		return nil, err
 	}
-	p, err := newSocketProber(cfg)
+	p, err := newSocketProber(ctx, cfg)
 	if err != nil {
 		return nil, err
 	}

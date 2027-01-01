@@ -7,6 +7,7 @@ import (
 	"net"
 	"sync"
 
+	"github.com/nxtrace/NTrace-core/trace/internal"
 	"github.com/nxtrace/NTrace-core/util"
 )
 
@@ -40,15 +41,18 @@ type probeFlow struct {
 	dstPort, srcPort int
 }
 
-var activeProbeFlows sync.Map // TCP/UDP probeFlow -> chan struct{} closed on release
+var activeTCPFlows sync.Map // TCP probeFlow -> chan struct{} closed on release
 
 func (key probeFlow) tryReserve() (release func(), busy <-chan struct{}) {
+	if key.method == UDPTrace {
+		return internal.TryReserveUDPFlow(key.target, key.dstPort, key.srcPort)
+	}
 	done := make(chan struct{})
-	if prev, loaded := activeProbeFlows.LoadOrStore(key, done); loaded {
+	if prev, loaded := activeTCPFlows.LoadOrStore(key, done); loaded {
 		return nil, prev.(chan struct{})
 	}
 	return func() {
-		activeProbeFlows.Delete(key)
+		activeTCPFlows.Delete(key)
 		close(done)
 	}, nil
 }
