@@ -13,8 +13,12 @@ import (
 )
 
 func IPSB(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
+	return ipSB(ip, timeout, util.CurrentGeoDNSPolicy())
+}
+
+func ipSB(ip string, timeout time.Duration, policy util.GeoDNSPolicy) (*IPGeoData, error) {
 	url := token.BaseOrDefault("https://api.ip.sb/geoip/") + ip
-	client := util.NewSharedGeoHTTPClient(timeout)
+	client := util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
 	req, cancel, err := newGeoRequest(http.MethodGet, url, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("ip.sb: failed to create request: %w", err)

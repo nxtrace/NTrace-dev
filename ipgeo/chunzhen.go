@@ -13,8 +13,12 @@ import (
 )
 
 func Chunzhen(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
+	return chunzhen(ip, timeout, util.CurrentGeoDNSPolicy())
+}
+
+func chunzhen(ip string, timeout time.Duration, policy util.GeoDNSPolicy) (*IPGeoData, error) {
 	url := util.GetEnvDefault("NEXTTRACE_CHUNZHENURL", "http://127.0.0.1:2060") + "?ip=" + ip
-	client := util.NewSharedGeoHTTPClient(timeout)
+	client := util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
 	req, cancel, err := newGeoRequest(http.MethodGet, url, timeout)
 	if err != nil {
 		return &IPGeoData{}, fmt.Errorf("chunzhen: failed to create request: %w", err)

@@ -39,9 +39,7 @@ func resolveAllIPs(ctx context.Context, host, dotServer string) ([]net.IP, error
 	if ip := net.ParseIP(host); ip != nil {
 		return []net.IP{ip}, nil
 	}
-	return util.WithGeoDNSResolver(dotServer, func() ([]net.IP, error) {
-		return util.LookupHostForGeo(ctx, host)
-	})
+	return util.LookupHostForGeoWithPolicy(ctx, host, util.RequestGeoDNSPolicy(dotServer))
 }
 
 func SetExtraRootCAsForTest(pool *x509.CertPool) func() {

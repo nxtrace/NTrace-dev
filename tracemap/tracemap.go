@@ -86,6 +86,7 @@ func newTraceMapHTTPClient(host string) *http.Client {
 	return &http.Client{
 		Timeout: 5 * time.Second,
 		Transport: &http.Transport{
+			DisableKeepAlives: true,
 			TLSClientConfig: &tls.Config{
 				ServerName: host,
 			},

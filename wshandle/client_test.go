@@ -523,7 +523,7 @@ func TestFreshCredentialFailurePreservesCachedToken(t *testing.T) {
 	wsGetTokenFn = func(context.Context, string, string, string) (string, error) {
 		return "", errors.New("fresh token failed")
 	}
-	if _, _, err := websocketCredentials(context.Background(), "192.0.2.1", "api.nxtrace.org", "443", false); err == nil {
+	if _, _, err := websocketCredentials(context.Background(), "192.0.2.1", "api.nxtrace.org", "443", false, nil); err == nil {
 		t.Fatal("fresh credential lookup unexpectedly succeeded")
 	}
 	if got := loadCachedToken(); got != "retry-token" {

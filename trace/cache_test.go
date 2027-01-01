@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/nxtrace/NTrace-core/ipgeo"
-	"github.com/nxtrace/NTrace-core/util"
 )
 
 type fakeGeoCacheClock struct {
@@ -617,17 +616,19 @@ func TestGeoCacheRuntimeFollowerUsesOwnProviderTimeout(t *testing.T) {
 	}
 }
 
-func TestGeoCacheRuntimeDoesNotJoinBlockedDNSResolverScope(t *testing.T) {
+func TestGeoCacheRuntimeSeparatesIncompatibleFlights(t *testing.T) {
 	tests := []struct {
 		name      string
 		outer     string
 		other     string
 		unwrapped bool
+		pow       string
 	}{
 		{name: "different-resolvers", outer: "google", other: "cloudflare"},
 		{name: "explicit-system-resolver", outer: "google", other: ""},
 		{name: "system-resolver-outer-scope", outer: "", other: "cloudflare"},
 		{name: "unwrapped-source", outer: "google", other: "", unwrapped: true},
+		{name: "different-pow", pow: "sakura"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -637,31 +638,27 @@ func TestGeoCacheRuntimeDoesNotJoinBlockedDNSResolverScope(t *testing.T) {
 				first = ipgeo.GetSourceDescriptor("disable-geoip")
 			}
 			second := ipgeo.GetSourceDescriptorWithGeoDNS("disable-geoip", tc.other)
+			second.PowProvider = tc.pow
 			entered := make(chan struct{})
-			finished := make(chan struct{})
+			release := make(chan struct{})
 			secondSource := second.Source
 			second.Source = func(query string, timeout time.Duration, lang string, maptrace bool) (*ipgeo.IPGeoData, error) {
-				defer close(finished)
 				close(entered)
+				<-release
 				return secondSource(query, timeout, lang, maptrace)
 			}
 			secondDone := make(chan error, 1)
-			const timeout = 100 * time.Millisecond
-			_, firstErr := util.WithGeoDNSResolver(tc.outer, func() (*ipgeo.IPGeoData, error) {
-				go func() {
-					_, err := cache.lookup(second, "1.1.1.1", timeout, "en", false)
-					secondDone <- err
-				}()
-				<-entered
-				return cache.lookup(first, "1.1.1.1", timeout, "en", false)
-			})
+			const timeout = time.Second
+			go func() {
+				_, err := cache.lookup(second, "1.1.1.1", timeout, "en", false)
+				secondDone <- err
+			}()
+			<-entered
+			_, firstErr := cache.lookup(first, "1.1.1.1", timeout, "en", false)
+			close(release)
 			secondErr := <-secondDone
-			<-finished
-			if firstErr != nil {
-				t.Fatalf("lookup holding its DNS scope joined a blocked flight: %v", firstErr)
-			}
-			if secondErr != nil {
-				t.Fatalf("lookup did not resume after the other DNS scope exited: %v", secondErr)
+			if firstErr != nil || secondErr != nil {
+				t.Fatalf("incompatible requests joined one flight: %v, %v", firstErr, secondErr)
 			}
 			second.Source = func(string, time.Duration, string, bool) (*ipgeo.IPGeoData, error) {
 				t.Error("completed value was not shared across DNS scopes")

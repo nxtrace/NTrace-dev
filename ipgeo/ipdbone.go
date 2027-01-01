@@ -109,25 +109,25 @@ func NewIPDBOneClient() *IPDBOneClient {
 }
 
 func (c *IPDBOneClient) cloneWithTimeout(timeout time.Duration) *IPDBOneClient {
+	return c.cloneWithPolicy(timeout, util.CurrentGeoDNSPolicy())
+}
+
+func (c *IPDBOneClient) cloneWithPolicy(timeout time.Duration, policy util.GeoDNSPolicy) *IPDBOneClient {
 	if c == nil {
 		return c
 	}
-	policy := util.CurrentGeoDNSPolicy()
 	if timeout <= 0 {
 		timeout = c.httpClient.Timeout
 	}
-	tokenHTTPClient := c.tokenHTTPClient
+	clone := *c
 	if policy != c.geoDNSPolicy {
-		tokenHTTPClient = util.NewSharedGeoHTTPClientWithPolicy(0, policy)
+		clone.geoDNSPolicy = policy
+		clone.tokenCache = &IPDBOneTokenCache{}
+		clone.tokenGroup = &singleflight.Group{}
+		clone.tokenHTTPClient = util.NewSharedGeoHTTPClientWithPolicy(0, policy)
 	}
-	return &IPDBOneClient{
-		config:          c.config,
-		tokenCache:      c.tokenCache,
-		tokenGroup:      c.tokenGroup,
-		geoDNSPolicy:    policy,
-		tokenHTTPClient: tokenHTTPClient,
-		httpClient:      util.NewSharedGeoHTTPClientWithPolicy(timeout, policy),
-	}
+	clone.httpClient = util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
+	return &clone
 }
 
 // fetchToken requests a new authentication token from the API

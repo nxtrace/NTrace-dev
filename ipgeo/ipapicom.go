@@ -16,8 +16,12 @@ import (
 )
 
 func IPApiCom(ip string, timeout time.Duration, _ string, _ bool) (*IPGeoData, error) {
+	return ipAPICom(ip, timeout, util.CurrentGeoDNSPolicy())
+}
+
+func ipAPICom(ip string, timeout time.Duration, policy util.GeoDNSPolicy) (*IPGeoData, error) {
 	url := token.BaseOrDefault("http://ip-api.com/json/") + ip + "?fields=status,message,country,regionName,city,isp,district,as,lat,lon"
-	client := util.NewSharedGeoHTTPClient(timeout)
+	client := util.NewSharedGeoHTTPClientWithPolicy(timeout, policy)
 	req, cancel, err := newGeoRequest(http.MethodGet, url, timeout)
 	if err != nil {
 		return nil, fmt.Errorf("ip-api.com: failed to create request: %w", err)

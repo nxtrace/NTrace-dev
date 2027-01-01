@@ -173,6 +173,14 @@ func getLocalIPPortv6(dstIP net.IP, srcIP net.IP, proto string) (net.IP, int) {
 	return nil, -1
 }
 
+// SessionIPPort selects a source for this destination without the CLI's sync.Once cache.
+func SessionIPPort(dstIP, srcIP net.IP, proto string) (net.IP, int) {
+	if IsIPv6(dstIP) {
+		return getLocalIPPortv6(dstIP, srcIP, proto)
+	}
+	return getLocalIPPort(dstIP, srcIP, proto)
+}
+
 // LocalIPPort 根据目标 IPv4（以及可选的源 IPv4 与协议）返回本地 IP 与一个可用端口
 func LocalIPPort(dstIP net.IP, srcIP net.IP, proto string) (net.IP, int) {
 	// 若开启随机端口模式，每次直接计算并返回
@@ -540,11 +548,13 @@ func GetProxy() *url.URL {
 }
 
 func GetPowProvider() string {
-	var powProvider string
-	if PowProviderParam == "" {
+	return ResolvePowProvider(PowProviderParam)
+}
+
+// ResolvePowProvider applies the environment default without consulting CLI flags.
+func ResolvePowProvider(powProvider string) string {
+	if powProvider == "" {
 		powProvider = EnvPowProvider
-	} else {
-		powProvider = PowProviderParam
 	}
 	if powProvider == "sakura" {
 		return "pow.nexttrace.owo.13a.com"

@@ -94,6 +94,7 @@ type wsRequestCancel struct {
 }
 
 type wsGeneration struct {
+	draining   bool
 	id         uint64
 	ctx        context.Context
 	cancel     context.CancelCauseFunc
@@ -186,6 +187,7 @@ func newManagedWsConnWithPolicy(
 		apiHost:          endpoint.host,
 		apiPort:          endpoint.port,
 		apiFastIP:        endpoint.fastIP,
+		credentials:      endpoint.credentials,
 		syncFirstAttempt: syncFirstAttempt,
 	}
 	c.startManagedSupervisor()
@@ -265,6 +267,9 @@ func (c *WsConn) supervise() {
 			interruptCh = nil
 			c.handleInterruptEvent(&state)
 		}
+		if state.generation != nil && state.generation.draining && len(state.pending) == 0 {
+			c.endGeneration(&state, errRequestCanceled, true)
+		}
 	}
 }
 
@@ -299,7 +304,7 @@ func (c *WsConn) performDialAttempt(ctx context.Context, attemptID uint64) wsDia
 	direct, host, port, fastIP := c.endpointSnapshot()
 	result := wsDialResult{attemptID: attemptID, fastIP: fastIP}
 	if !direct && host != "" && net.ParseIP(host) == nil {
-		refreshed, err := wsGetFastIPFn(ctx, host, port, true)
+		refreshed, err := wsGetFastIPFn(ctx, host, port, c.credentials == nil)
 		if err != nil {
 			result.stage = wsDialStageFastIP
 			result.err = err
@@ -310,7 +315,7 @@ func (c *WsConn) performDialAttempt(ctx context.Context, attemptID uint64) wsDia
 	}
 
 	allowCachedToken := !c.syncFirstAttempt || attemptID > 1
-	token, ua, err := websocketCredentials(ctx, fastIP, host, port, allowCachedToken)
+	token, ua, err := websocketCredentials(ctx, fastIP, host, port, allowCachedToken, c.credentials)
 	if err != nil {
 		result.stage = wsDialStageToken
 		result.err = err
@@ -348,18 +353,23 @@ func websocketCredentials(
 	ctx context.Context,
 	fastIP, host, port string,
 	allowCachedToken bool,
+	credentials *sessionCredentials,
 ) (string, []string, error) {
 	if envToken != "" {
 		return envToken, []string{"Privileged Client"}, nil
 	}
-	if allowCachedToken {
-		if token := loadCachedToken(); token != "" {
-			return token, []string{util.UserAgent}, nil
-		}
+	var provider, cached string
+	if credentials != nil {
+		provider, cached = credentials.provider, credentials.token
+	} else {
+		provider, cached = util.GetPowProvider(), loadCachedToken()
+	}
+	if allowCachedToken && cached != "" {
+		return cached, []string{util.UserAgent}, nil
 	}
 	tokenHost := fastIP
 	tokenDomain := host
-	if provider := util.GetPowProvider(); provider != "" {
+	if provider != "" {
 		tokenHost = provider
 		tokenDomain = provider
 	}
@@ -367,7 +377,11 @@ func websocketCredentials(
 	if err != nil {
 		return "", nil, err
 	}
-	storeCachedToken(token)
+	if credentials != nil {
+		credentials.token = token
+	} else {
+		storeCachedToken(token)
+	}
 	return token, []string{util.UserAgent}, nil
 }
 
@@ -405,7 +419,7 @@ func (c *WsConn) handleDialResult(state *wsSupervisorState, result wsDialResult)
 	}
 	if result.err != nil {
 		closeDialResult(result)
-		if util.EnvDevMode && c.shouldPanicDialFailure(result) && !isContextStop(result.err) {
+		if c.credentials == nil && util.EnvDevMode && c.shouldPanicDialFailure(result) && !isContextStop(result.err) {
 			if c.syncFirstAttempt && result.attemptID == 1 {
 				c.recordFirstAttemptFailure(result.err)
 				c.cancelRoot(result.err)
@@ -583,7 +597,7 @@ func (c *WsConn) handleReadEvent(state *wsSupervisorState, event wsReadEvent, re
 		state.pingOutstanding = false
 		return
 	}
-	if !c.completePendingResponse(state, event.generation, event.data) {
+	if !c.completePendingResponse(state, event.generation, event.data) && c.credentials == nil {
 		*receiveQueue = append(*receiveQueue, string(event.data))
 	}
 }
@@ -615,7 +629,7 @@ func (c *WsConn) completePendingResponse(state *wsSupervisorState, generation ui
 func (c *WsConn) handlePublicWrite(state *wsSupervisorState, msg string) {
 	if err := c.registerRequest(state, msg, nil, false, nil); err != nil {
 		c.trySendReceiveMessage(apiServerErrorMessage(msg))
-		if errors.Is(err, errWriteQueueFull) {
+		if c.credentials == nil && errors.Is(err, errWriteQueueFull) {
 			c.endGeneration(state, err, true)
 		}
 	}
@@ -627,7 +641,7 @@ func (c *WsConn) handleSubmission(state *wsSupervisorState, submission wsSubmiss
 		return
 	}
 	err := c.registerRequest(state, submission.msg, submission.ctx, true, submission.reply)
-	if errors.Is(err, errWriteQueueFull) {
+	if c.credentials == nil && errors.Is(err, errWriteQueueFull) {
 		c.endGeneration(state, err, true)
 	}
 	submission.ack <- err
@@ -645,7 +659,7 @@ func (c *WsConn) registerRequest(
 			return err
 		}
 	}
-	if c.rootCtx.Err() != nil || state.generation == nil || state.interrupting {
+	if c.rootCtx.Err() != nil || state.generation == nil || state.generation.draining || state.interrupting {
 		return errConnClosed
 	}
 	if len(state.pending) >= wsClientWriteQueueSize {
@@ -707,6 +721,13 @@ func (c *WsConn) handleRequestCancel(state *wsSupervisorState, canceled wsReques
 	job, _ = c.finishPendingRequest(state, canceled.jobID)
 	if job.awaitReply && job.progress != nil && job.progress.began.Load() &&
 		state.generation != nil && state.generation.id == canceled.generation {
+		// v3 identifies replies by IP only. Stop admitting requests until
+		// the old wire is retired, but let other session users finish.
+		if c.credentials != nil && len(state.pending) > 0 {
+			state.generation.draining = true
+			c.publishManagedPhase(wsPhaseConnecting)
+			return
+		}
 		c.endGeneration(state, errRequestCanceled, true)
 	}
 }
@@ -872,7 +893,7 @@ func (c *WsConn) handleWriteResult(state *wsSupervisorState, result wsWriteResul
 }
 
 func (c *WsConn) handleHeartbeat(state *wsSupervisorState) {
-	if state.generation == nil || state.interrupting {
+	if state.generation == nil || state.generation.draining || state.interrupting {
 		return
 	}
 	if state.pingOutstanding {

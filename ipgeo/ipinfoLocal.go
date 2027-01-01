@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/oschwald/maxminddb-golang"
@@ -20,7 +21,8 @@ const (
 )
 
 // Cache the path of the ipinfoLocal.mmdb file
-var ipinfoDataBasePath = ""
+var ipinfoDataBasePath string
+var ipinfoPathMu sync.Mutex
 
 // We will try to get the path of the ipinfoLocal.mmdb file in the following order:
 // 1. Use the value of the environment variable NEXTTRACE_IPINFOLOCALPATH
@@ -28,6 +30,8 @@ var ipinfoDataBasePath = ""
 // 3. Search in /usr/local/share/nexttrace/ and /usr/share/nexttrace/ (for Unix/Linux)
 // If the file is found, the path will be stored in the ipinfoDataBasePath variable
 func getIPInfoLocalPath() error {
+	ipinfoPathMu.Lock()
+	defer ipinfoPathMu.Unlock()
 	if ipinfoDataBasePath != "" {
 		return nil
 	}

@@ -1,12 +1,10 @@
 package ipgeo
 
 import (
-	"bytes"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"reflect"
-	"runtime"
 	"testing"
 	"time"
 
@@ -260,67 +258,20 @@ func TestGetSourceWithGeoDNSEmptyResolverUsesIsolatedScope(t *testing.T) {
 	}()
 	<-dotEntered
 
-	sourceStarted := make(chan struct{})
+	defer func() {
+		close(releaseDot)
+		<-dotDone
+	}()
 	sourceDone := make(chan error, 1)
-	go observeEmptyGeoSourceScope(GetSourceWithGeoDNS("disable-geoip", ""), sourceStarted, sourceDone)
-	<-sourceStarted
-
-	blocked, completed, earlyErr := waitForGeoSourceScopeBlock(t, sourceDone)
-	if completed {
-		close(releaseDot)
-		<-dotDone
-		t.Fatalf("empty-resolver source bypassed active scope: %v", earlyErr)
-	}
-	if !blocked {
-		close(releaseDot)
-		<-dotDone
-		t.Fatal("empty-resolver source never reached the active scope lock")
-	}
-
-	close(releaseDot)
-	<-dotDone
+	go func() {
+		_, err := GetSourceWithGeoDNS("disable-geoip", "")("1.1.1.1", time.Second, "en", false)
+		sourceDone <- err
+	}()
 	select {
 	case err := <-sourceDone:
 		require.NoError(t, err)
+		assert.Equal(t, "cloudflare", util.CurrentGeoDNSResolver())
 	case <-time.After(2 * time.Second):
-		t.Fatal("empty-resolver source did not resume after active scope exited")
+		t.Fatal("request-scoped source waited for the process resolver")
 	}
-}
-
-//go:noinline
-func observeEmptyGeoSourceScope(source Source, started chan<- struct{}, result chan<- error) {
-	close(started)
-	_, err := source("1.1.1.1", time.Second, "en", false)
-	result <- err
-}
-
-func waitForGeoSourceScopeBlock(t *testing.T, result <-chan error) (blocked bool, completed bool, err error) {
-	t.Helper()
-	const maxStackDumpSize = 16 << 20
-	deadline := time.Now().Add(2 * time.Second)
-	stack := make([]byte, 1<<20)
-	for time.Now().Before(deadline) {
-		select {
-		case err = <-result:
-			return false, true, err
-		default:
-		}
-		n := runtime.Stack(stack, true)
-		for n == len(stack) {
-			if len(stack) >= maxStackDumpSize {
-				t.Errorf("goroutine stack dump exceeded %d bytes", maxStackDumpSize)
-				return false, false, err
-			}
-			stack = make([]byte, min(len(stack)*2, maxStackDumpSize))
-			n = runtime.Stack(stack, true)
-		}
-		for _, goroutine := range bytes.Split(stack[:n], []byte("\n\n")) {
-			if bytes.Contains(goroutine, []byte("observeEmptyGeoSourceScope")) &&
-				bytes.Contains(goroutine, []byte("[sync.Mutex.Lock")) {
-				return true, false, nil
-			}
-		}
-		runtime.Gosched()
-	}
-	return false, false, nil
 }
