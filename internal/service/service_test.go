@@ -399,8 +399,9 @@ func TestMTUTraceInitializesDefaultNextTraceAPIV3Runtime(t *testing.T) {
 	defer restore()
 
 	var ensureCalls int
-	ensureNextTraceAPIV3ConnectionFn = func(context.Context) {
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() {
 		ensureCalls++
+		return func() {}
 	}
 	runMTUTraceFn = func(_ context.Context, cfg mtutrace.Config) (*mtutrace.Result, error) {
 		return &mtutrace.Result{
@@ -431,8 +432,9 @@ func TestAnnotateIPsAndGeoLookupInitializeDefaultNextTraceAPIV3Runtime(t *testin
 
 	var ensureCalls int
 	var lookupDescriptor ipgeo.SourceDescriptor
-	ensureNextTraceAPIV3ConnectionFn = func(context.Context) {
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() {
 		ensureCalls++
+		return func() {}
 	}
 	lookupIPGeoWithDescriptorFn = func(_ context.Context, descriptor ipgeo.SourceDescriptor, _ string, _ bool, _ int, query string) (*ipgeo.IPGeoData, error) {
 		lookupDescriptor = descriptor
@@ -461,8 +463,9 @@ func TestGeoLookupUsesNextTraceAPIV4FastIPInsteadOfV3WebSocketWhenTokenConfigure
 	var ensureCalls int
 	var prepareCalls int
 	var lookupDescriptor ipgeo.SourceDescriptor
-	ensureNextTraceAPIV3ConnectionFn = func(context.Context) {
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() {
 		ensureCalls++
+		return func() {}
 	}
 	prepareNextTraceAPIV4FastIPFn = func(ctx context.Context, enableOutput bool) error {
 		prepareCalls++
@@ -500,8 +503,9 @@ func TestGeoLookupFallsBackToNextTraceAPIV3WebSocketWhenV4FastIPFails(t *testing
 
 	var ensureCalls int
 	var prepareCalls int
-	ensureNextTraceAPIV3ConnectionFn = func(context.Context) {
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() {
 		ensureCalls++
+		return func() {}
 	}
 	prepareNextTraceAPIV4FastIPFn = func(context.Context, bool) error {
 		prepareCalls++
@@ -527,8 +531,9 @@ func TestAnnotateIPsAndGeoLookupSkipNextTraceAPIRuntimeForDisabledGeoIP(t *testi
 	defer restore()
 
 	var ensureCalls int
-	ensureNextTraceAPIV3ConnectionFn = func(context.Context) {
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() {
 		ensureCalls++
+		return func() {}
 	}
 	lookupIPGeoWithDescriptorFn = func(_ context.Context, _ ipgeo.SourceDescriptor, _ string, _ bool, _ int, query string) (*ipgeo.IPGeoData, error) {
 		return &ipgeo.IPGeoData{IP: query}, nil
@@ -636,7 +641,7 @@ func assertMTRBoundaries(t *testing.T, name string, boundaries ParameterBoundari
 func stubServiceRuntimeForTests(t *testing.T) func() {
 	t.Helper()
 
-	oldEnsureNextTraceAPIV3 := ensureNextTraceAPIV3ConnectionFn
+	oldBeginAPISession := beginAPISession
 	oldPrepareFastIP := prepareNextTraceAPIV4FastIPFn
 	oldTracerouteWithContext := tracerouteWithContextFn
 	oldLookupIPGeoWithDescriptor := lookupIPGeoWithDescriptorFn
@@ -650,10 +655,10 @@ func stubServiceRuntimeForTests(t *testing.T) func() {
 	t.Setenv("TMP", tokenDir)
 	t.Setenv("TEMP", tokenDir)
 	util.EnvDataProvider = ""
-	ensureNextTraceAPIV3ConnectionFn = func(context.Context) {}
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() { return func() {} }
 	prepareNextTraceAPIV4FastIPFn = func(context.Context, bool) error { return nil }
 	return func() {
-		ensureNextTraceAPIV3ConnectionFn = oldEnsureNextTraceAPIV3
+		beginAPISession = oldBeginAPISession
 		prepareNextTraceAPIV4FastIPFn = oldPrepareFastIP
 		tracerouteWithContextFn = oldTracerouteWithContext
 		lookupIPGeoWithDescriptorFn = oldLookupIPGeoWithDescriptor

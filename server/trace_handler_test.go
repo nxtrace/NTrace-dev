@@ -154,11 +154,11 @@ func TestTraceHandlerCanonicalizesLegacyProviderInJSONResponse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	oldLookup := traceDomainLookupFn
 	oldTraceroute := traceTracerouteFn
-	oldEnsure := ensureNextTraceAPIV3ConnectionFn
+	oldEnsure := beginAPISession
 	t.Cleanup(func() {
 		traceDomainLookupFn = oldLookup
 		traceTracerouteFn = oldTraceroute
-		ensureNextTraceAPIV3ConnectionFn = oldEnsure
+		beginAPISession = oldEnsure
 	})
 	traceDomainLookupFn = func(context.Context, string, string, string, bool) (net.IP, error) {
 		return net.ParseIP("192.0.2.1"), nil
@@ -166,7 +166,7 @@ func TestTraceHandlerCanonicalizesLegacyProviderInJSONResponse(t *testing.T) {
 	traceTracerouteFn = func(trace.Method, trace.Config) (*trace.Result, error) {
 		return &trace.Result{}, nil
 	}
-	ensureNextTraceAPIV3ConnectionFn = func() {}
+	beginAPISession = func(context.Context, util.GeoDNSPolicy, string) func() { return func() {} }
 
 	req := httptest.NewRequest(http.MethodPost, "/api/trace", strings.NewReader(`{"target":"example.test","data_provider":"lEoMoEaPi","disable_maptrace":true}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -549,27 +549,13 @@ func TestExecuteMTRRaw_PerHopDoesNotMutateSessionGlobals(t *testing.T) {
 
 func TestTraceMapURLForResult_UsesRequestScopedMapHelper(t *testing.T) {
 	oldMapFn := traceMapURLFn
-	oldScopeFn := withTraceMapScopeFn
-	defer func() {
-		traceMapURLFn = oldMapFn
-		withTraceMapScopeFn = oldScopeFn
-	}()
-
-	scopeCalled := false
+	defer func() { traceMapURLFn = oldMapFn }()
 	traceMapCalled := false
-
-	withTraceMapScopeFn = func(setup *traceExecution, callback func() (string, error)) (string, error) {
-		scopeCalled = true
-		if setup == nil {
-			t.Fatal("setup should not be nil")
-		}
-		if strings.TrimSpace(setup.Req.DotServer) != "cloudflare" {
-			t.Fatalf("DotServer = %q, want cloudflare", setup.Req.DotServer)
-		}
-		return callback()
-	}
 	traceMapURLFn = func(ctx context.Context, payload string) (string, error) {
 		traceMapCalled = true
+		if got := util.GeoDNSPolicyFromContext(ctx).Resolver(); got != "cloudflare" {
+			t.Fatalf("map resolver = %q, want cloudflare", got)
+		}
 		if ctx == nil {
 			t.Fatal("context should not be nil")
 		}
@@ -600,9 +586,6 @@ func TestTraceMapURLForResult_UsesRequestScopedMapHelper(t *testing.T) {
 
 	if got != "https://map.example.test" {
 		t.Fatalf("traceMapURLForResult() = %q, want https://map.example.test", got)
-	}
-	if !scopeCalled {
-		t.Fatal("expected request-scoped map helper to be used")
 	}
 	if !traceMapCalled {
 		t.Fatal("expected traceMapURLFn to be called")

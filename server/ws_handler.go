@@ -530,50 +530,22 @@ func executeMTRRaw(ctx context.Context, session *wsTraceSession, setup *traceExe
 		return nil
 	}
 
+	defer setup.beginSession(ctx)()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if opts.HopInterval > 0 {
-		// Per-hop scheduling only needs NextTrace API/FastIP setup now; the trace runtime
-		// itself no longer depends on per-session mutable globals.
 		log.Printf("[deploy] (ws) starting MTR per-hop trace target=%s resolved=%s method=%s lang=%s maxHops=%d hopInterval=%s maxPerHop=%d",
 			sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(config.Lang), config.MaxHops, opts.HopInterval, opts.MaxPerHop)
-
-		traceMu.Lock()
-		_, err := withTraceSetupContext(setup, func() (struct{}, error) {
-			if setup.NeedsNextTraceAPIV3 {
-				ensureNextTraceAPIV3ConnectionFn()
-			}
-			return struct{}{}, nil
-		})
-		traceMu.Unlock()
-		if err != nil {
-			return err
-		}
-
-		return traceRunMTRRawFn(ctx, setup.Method, config, opts, onRecord)
+	} else {
+		log.Printf("[deploy] (ws) starting MTR round-based trace target=%s resolved=%s method=%s lang=%s maxHops=%d interval=%s maxRounds=%d",
+			sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(config.Lang), config.MaxHops, opts.Interval, opts.MaxRounds)
+		opts.RunRound = traceTracerouteFn
 	}
-
-	// Legacy round-based path: inject RunRound with per-round locking.
-	log.Printf("[deploy] (ws) starting MTR round-based trace target=%s resolved=%s method=%s lang=%s maxHops=%d interval=%s maxRounds=%d",
-		sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(config.Lang), config.MaxHops, opts.Interval, opts.MaxRounds)
-
-	opts.RunRound = func(method trace.Method, cfg trace.Config) (*trace.Result, error) {
-		traceMu.Lock()
-		defer traceMu.Unlock()
-
-		return withTraceSetupContext(setup, func() (*trace.Result, error) {
-			if setup.NeedsNextTraceAPIV3 {
-				ensureNextTraceAPIV3ConnectionFn()
-			}
-			return traceTracerouteFn(method, cfg)
-		})
-	}
-
 	return traceRunMTRRawFn(ctx, setup.Method, config, opts, onRecord)
 }
 
 func executeTrace(ctx context.Context, session *wsTraceSession, setup *traceExecution, configure func(*trace.Config)) (*trace.Result, time.Duration, error) {
-	traceMu.Lock()
-	defer traceMu.Unlock()
-
 	config := setup.Config
 	config.Context = ctx
 	if configure != nil {
@@ -586,12 +558,11 @@ func executeTrace(ctx context.Context, session *wsTraceSession, setup *traceExec
 
 	log.Printf("[deploy] (ws) starting trace target=%s resolved=%s method=%s lang=%s queries=%d maxHops=%d", sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(config.Lang), config.NumMeasurements, config.MaxHops)
 	start := time.Now()
-	res, err := withTraceSetupContext(setup, func() (*trace.Result, error) {
-		if setup.NeedsNextTraceAPIV3 {
-			ensureNextTraceAPIV3ConnectionFn()
-		}
-		return traceTracerouteFn(setup.Method, config)
-	})
+	defer setup.beginSession(ctx)()
+	if ctx.Err() != nil {
+		return nil, time.Since(start), ctx.Err()
+	}
+	res, err := traceTracerouteFn(setup.Method, config)
 	duration := time.Since(start)
 	return res, duration, err
 }

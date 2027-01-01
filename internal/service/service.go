@@ -9,7 +9,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nxtrace/NTrace-core/config"
@@ -42,9 +41,6 @@ const (
 	defaultSpeedLatency     = 5
 )
 
-// RuntimeMu serializes process-global runtime mutations shared by Web, WebSocket, and MCP traces.
-var RuntimeMu sync.Mutex
-
 type Service struct{}
 
 type traceSetup struct {
@@ -66,14 +62,14 @@ type runtimeOptions struct {
 }
 
 var (
-	ensureNextTraceAPIV3ConnectionFn = ensureNextTraceAPIV3Connection
-	prepareNextTraceAPIV4FastIPFn    = ipgeo.PrepareNextTraceAPIV4FastIP
-	tracerouteWithContextFn          = trace.TracerouteWithContext
-	traceTargetLookupFn              = util.DomainLookUpWithContext
-	lookupIPGeoWithDescriptorFn      = trace.LookupIPGeoWithDescriptor
-	runMTRFn                         = trace.RunMTR
-	runMTRRawFn                      = trace.RunMTRRaw
-	runMTUTraceFn                    = mtutrace.Run
+	beginAPISession               = wshandle.BeginSession
+	prepareNextTraceAPIV4FastIPFn = ipgeo.PrepareNextTraceAPIV4FastIP
+	tracerouteWithContextFn       = trace.TracerouteWithContext
+	traceTargetLookupFn           = util.DomainLookUpWithContext
+	lookupIPGeoWithDescriptorFn   = trace.LookupIPGeoWithDescriptor
+	runMTRFn                      = trace.RunMTR
+	runMTRRawFn                   = trace.RunMTRRaw
+	runMTUTraceFn                 = mtutrace.Run
 )
 
 func New() *Service {
@@ -305,7 +301,7 @@ func (s *Service) AnnotateIPs(ctx context.Context, req AnnotateIPsRequest) (Anno
 	timeout := positiveOrDefault(req.TimeoutMs, defaultTimeoutMs)
 	provider, needsNextTraceAPIV3 := resolveStandaloneDataProvider(req.DataProvider)
 	return withServiceRuntime(ctx, runtimeOptions{NeedsNextTraceAPIV3: needsNextTraceAPIV3}, func() (AnnotateIPsResponse, error) {
-		descriptorSession := ipgeo.GetSourceDescriptorSession(provider)
+		descriptorSession := ipgeo.RequestSourceSession(provider, "", "")
 		descriptor := descriptorSession.Current()
 		session := trace.CachedGeoSourceSession(descriptorSession)
 		annotator := nali.New(nali.Config{
@@ -331,7 +327,7 @@ func (s *Service) GeoLookup(ctx context.Context, req GeoLookupRequest) (GeoLooku
 	}
 	provider, needsNextTraceAPIV3 := resolveStandaloneDataProvider(req.DataProvider)
 	return withServiceRuntime(ctx, runtimeOptions{NeedsNextTraceAPIV3: needsNextTraceAPIV3}, func() (GeoLookupResponse, error) {
-		descriptor := ipgeo.GetSourceDescriptor(provider)
+		descriptor := ipgeo.RequestSourceSession(provider, "", "").Current()
 		geo, err := lookupIPGeoWithDescriptorFn(ctx, descriptor, normalizeLanguage(req.Language), false, defaultQueries, query)
 		if err != nil {
 			return GeoLookupResponse{}, err
@@ -433,7 +429,7 @@ func (s *Service) buildMTUConfig(ctx context.Context, req MTUTraceRequest) (mtut
 		port = 33494
 	}
 	provider, _ := resolveMTUDataProvider(req.DataProvider)
-	descriptorSession := ipgeo.GetSourceDescriptorSessionWithGeoDNS(provider, req.DotServer)
+	descriptorSession := ipgeo.RequestSourceSession(provider, req.DotServer, "")
 	descriptor := descriptorSession.Current()
 	session := trace.CachedGeoSourceSession(descriptorSession)
 	return mtutrace.Config{
@@ -470,31 +466,18 @@ func withTraceRuntime[T any](ctx context.Context, setup *traceSetup, fn func() (
 }
 
 func withServiceRuntime[T any](ctx context.Context, opts runtimeOptions, fn func() (T, error)) (T, error) {
-	RuntimeMu.Lock()
-	defer RuntimeMu.Unlock()
-
-	var zero T
-	if fn == nil {
-		return zero, nil
-	}
-	prevPowProvider := util.PowProviderParam
-	util.PowProviderParam = opts.PowProvider
-	defer func() {
-		util.PowProviderParam = prevPowProvider
-	}()
-
-	return util.WithGeoDNSResolver(strings.ToLower(strings.TrimSpace(opts.DotServer)), func() (T, error) {
-		if opts.NeedsNextTraceAPIV3 {
-			if ipgeo.NextTraceAPIV4TokenConfigured() {
-				if err := prepareNextTraceAPIV4FastIPFn(ctx, false); err != nil {
-					ensureNextTraceAPIV3ConnectionFn(ctx)
-				}
-			} else {
-				ensureNextTraceAPIV3ConnectionFn(ctx)
-			}
+	if opts.NeedsNextTraceAPIV3 {
+		policy := util.RequestGeoDNSPolicy(opts.DotServer)
+		ctx = util.WithGeoDNSPolicy(ctx, policy)
+		if !ipgeo.NextTraceAPIV4TokenConfigured() || prepareNextTraceAPIV4FastIPFn(ctx, false) != nil {
+			defer beginAPISession(ctx, policy, opts.PowProvider)()
 		}
-		return fn()
-	})
+	}
+	if err := ctx.Err(); err != nil {
+		var zero T
+		return zero, err
+	}
+	return fn()
 }
 
 func withTraceRuntimeNoResult(ctx context.Context, setup *traceSetup, fn func() error) error {
@@ -505,17 +488,6 @@ func withTraceRuntimeNoResult(ctx context.Context, setup *traceSetup, fn func() 
 		return struct{}{}, fn()
 	})
 	return err
-}
-
-func ensureNextTraceAPIV3Connection(ctx context.Context) {
-	conn := wshandle.GetWsConn()
-	if conn == nil || conn.MsgSendCh == nil || conn.MsgReceiveCh == nil {
-		wshandle.NewWithContext(ctx)
-		return
-	}
-	if !conn.IsConnected() && !conn.IsConnecting() {
-		wshandle.NewWithContext(ctx)
-	}
 }
 
 func resolveProtocol(raw string, port int) (trace.Method, string, int, error) {
@@ -600,7 +572,7 @@ func buildTraceConfig(req TraceRequest, method trace.Method, ip net.IP, provider
 	if req.TOS != nil {
 		tos = *req.TOS
 	}
-	descriptorSession := ipgeo.GetSourceDescriptorSessionWithGeoDNS(provider, req.DotServer)
+	descriptorSession := ipgeo.RequestSourceSession(provider, req.DotServer, req.PowProvider)
 	descriptor := descriptorSession.Current()
 	session := trace.CachedGeoSourceSession(descriptorSession)
 	return trace.Config{
@@ -609,6 +581,7 @@ func buildTraceConfig(req TraceRequest, method trace.Method, ip net.IP, provider
 		SrcAddr:            strings.TrimSpace(req.SourceAddress),
 		SrcPort:            req.SourcePort,
 		SourceDevice:       strings.TrimSpace(req.SourceDevice),
+		IsolateSource:      true,
 		BeginHop:           positiveOrDefault(req.BeginHop, defaultBeginHop),
 		MaxHops:            positiveOrDefault(req.MaxHops, defaultMaxHops),
 		NumMeasurements:    positiveOrDefault(req.Queries, defaultQueries),
@@ -734,13 +707,13 @@ func resolveMTUSourceIP(dstIP net.IP, srcAddr string) (net.IP, error) {
 		return srcIP.To4(), nil
 	}
 	if util.IsIPv6(dstIP) {
-		resolved, _ := util.LocalIPPortv6(dstIP, nil, "udp6")
+		resolved, _ := util.SessionIPPort(dstIP, nil, "udp6")
 		if resolved == nil {
 			return nil, fmt.Errorf("unable to determine IPv6 source address for %s", dstIP)
 		}
 		return resolved, nil
 	}
-	resolved, _ := util.LocalIPPort(dstIP, nil, "udp")
+	resolved, _ := util.SessionIPPort(dstIP, nil, "udp")
 	if resolved == nil {
 		return nil, fmt.Errorf("unable to determine IPv4 source address for %s", dstIP)
 	}
