@@ -274,7 +274,7 @@ func (setup *traceExecution) beginSession(ctx context.Context) func() {
 		return func() {}
 	}
 	if setup.PowProvider != "" {
-		log.Printf("[deploy] NextTrace API v3 using custom PoW provider=%s", sanitizeLogParam(setup.PowProvider))
+		log.Print("[deploy] NextTrace API v3 using custom PoW provider")
 	}
 	return beginAPISession(ctx, util.RequestGeoDNSPolicy(setup.Req.DotServer), setup.PowProvider)
 }

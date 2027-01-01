@@ -46,7 +46,7 @@ func sanitizeLogParam(s string) string {
 	var b strings.Builder
 	b.Grow(len(s))
 	for _, r := range s {
-		if r == '\n' || r == '\r' {
+		if r == '\n' || r == '\r' || r == '\u0085' || r == '\u2028' || r == '\u2029' {
 			b.WriteString("\\n")
 		} else if r < 0x20 && r != '\t' {
 			// 保留 tab，替换其他 C0 控制字符
@@ -538,8 +538,8 @@ func executeMTRRaw(ctx context.Context, session *wsTraceSession, setup *traceExe
 		log.Printf("[deploy] (ws) starting MTR per-hop trace target=%s resolved=%s method=%s lang=%s maxHops=%d hopInterval=%s maxPerHop=%d",
 			sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(config.Lang), config.MaxHops, opts.HopInterval, opts.MaxPerHop)
 	} else {
-		log.Printf("[deploy] (ws) starting MTR round-based trace target=%s resolved=%s method=%s lang=%s maxHops=%d interval=%s maxRounds=%d",
-			sanitizeLogParam(setup.Target), setup.IP.String(), string(setup.Method), sanitizeLogParam(config.Lang), config.MaxHops, opts.Interval, opts.MaxRounds)
+		log.Printf("[deploy] (ws) starting MTR round-based trace resolved=%s method=%s interval=%s maxRounds=%d",
+			setup.IP.String(), setup.Method, opts.Interval, opts.MaxRounds)
 		opts.RunRound = traceTracerouteFn
 	}
 	return traceRunMTRRawFn(ctx, setup.Method, config, opts, onRecord)

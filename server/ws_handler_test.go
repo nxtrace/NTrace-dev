@@ -460,6 +460,7 @@ func TestSanitizeLogParam(t *testing.T) {
 		{"normal text", "normal text"},
 		{"hello\nworld", "hello\\nworld"},
 		{"hello\r\nworld", "hello\\n\\nworld"},
+		{"a\u0085b\u2028c\u2029d", "a\\nb\\nc\\nd"},
 		{"line1\nline2\nline3", "line1\\nline2\\nline3"},
 		{"tab\there", "tab\there"},
 		{"null\x00byte", "null\uFFFDbyte"},
