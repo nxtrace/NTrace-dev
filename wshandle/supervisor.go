@@ -81,10 +81,15 @@ type wsWriteResult struct {
 	err error
 }
 
+type wsAdmission struct {
+	err        error
+	retryAfter <-chan struct{}
+}
+
 type wsSubmission struct {
 	ctx   context.Context
 	msg   string
-	ack   chan error
+	ack   chan wsAdmission
 	reply chan<- string
 }
 
@@ -637,14 +642,29 @@ func (c *WsConn) handlePublicWrite(state *wsSupervisorState, msg string) {
 
 func (c *WsConn) handleSubmission(state *wsSupervisorState, submission wsSubmission) {
 	if err := contextErr(submission.ctx); err != nil {
-		submission.ack <- err
+		submission.ack <- wsAdmission{err: err}
 		return
+	}
+	if c.credentials != nil && submission.reply != nil {
+		// The wire has no request ID. Wait outside the supervisor until an
+		// earlier lookup of this IP finishes or the old generation retires.
+		if state.generation == nil || state.generation.draining {
+			_, _, changed, _ := c.stateSnapshot()
+			submission.ack <- wsAdmission{retryAfter: changed}
+			return
+		}
+		for _, job := range state.pending {
+			if job.requestIP == submission.msg {
+				submission.ack <- wsAdmission{retryAfter: job.finished}
+				return
+			}
+		}
 	}
 	err := c.registerRequest(state, submission.msg, submission.ctx, true, submission.reply)
 	if c.credentials == nil && errors.Is(err, errWriteQueueFull) {
 		c.endGeneration(state, err, true)
 	}
-	submission.ack <- err
+	submission.ack <- wsAdmission{err: err}
 }
 
 func (c *WsConn) registerRequest(
@@ -679,6 +699,9 @@ func (c *WsConn) registerRequest(
 		awaitReply: awaitReply,
 		progress:   &wsWriteProgress{},
 		reply:      reply,
+	}
+	if c.credentials != nil {
+		job.finished = make(chan struct{})
 	}
 	if !c.enqueueManagedWrite(job) {
 		return errWriteQueueFull
@@ -738,6 +761,9 @@ func (c *WsConn) finishPendingRequest(state *wsSupervisorState, jobID uint64) (w
 		return wsWriteJob{}, false
 	}
 	delete(state.pending, jobID)
+	if job.finished != nil {
+		close(job.finished)
+	}
 	if job.stopCancel != nil && job.stopCancel() {
 		c.workerWG.Done()
 	}
@@ -771,11 +797,11 @@ func (c *WsConn) SendMessage(ctx context.Context, msg string) error {
 	submission := wsSubmission{
 		ctx: ctx,
 		msg: msg,
-		ack: make(chan error, 1),
+		ack: make(chan wsAdmission, 1),
 	}
 	select {
 	case c.submitCh <- submission:
-		return <-submission.ack
+		return (<-submission.ack).err
 	case <-ctx.Done():
 		return ctx.Err()
 	case <-c.rootCtx.Done():
@@ -803,26 +829,32 @@ func (c *WsConn) RequestMessage(ctx context.Context, msg string) (string, error)
 	submission := wsSubmission{
 		ctx:   ctx,
 		msg:   msg,
-		ack:   make(chan error, 1),
+		ack:   make(chan wsAdmission, 1),
 		reply: reply,
 	}
-	select {
-	case c.submitCh <- submission:
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case <-c.rootCtx.Done():
-		return "", errConnClosed
-	}
-
-	select {
-	case err := <-submission.ack:
-		if err != nil {
-			return "", err
+	for {
+		select {
+		case c.submitCh <- submission:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-c.rootCtx.Done():
+			return "", errConnClosed
 		}
-	case <-ctx.Done():
-		return "", ctx.Err()
-	case <-c.rootCtx.Done():
-		return "", errConnClosed
+		// submitCh is unbuffered and handleSubmission always acknowledges.
+		admission := <-submission.ack
+		if admission.err != nil {
+			return "", admission.err
+		}
+		if admission.retryAfter == nil {
+			break
+		}
+		select {
+		case <-admission.retryAfter:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-c.rootCtx.Done():
+			return "", errConnClosed
+		}
 	}
 
 	select {

@@ -35,6 +35,7 @@ type wsWriteJob struct {
 	requestIP  string
 	requestCtx context.Context
 	stopCancel func() bool
+	finished   chan struct{}
 	awaitReply bool
 	progress   *wsWriteProgress
 	reply      chan<- string

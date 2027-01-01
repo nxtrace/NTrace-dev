@@ -110,6 +110,16 @@ func TestAcquireSessionStopsDefaultRetriesAfterLastRelease(t *testing.T) {
 	})
 }
 
+func startSessionRequest(ctx context.Context, client *WsConn, ip string) <-chan supervisorTestRequestResult {
+	done := make(chan supervisorTestRequestResult, 1)
+	go func() {
+		response, err := client.RequestMessage(ctx, ip)
+		done <- supervisorTestRequestResult{response: response, err: err}
+	}()
+	synctest.Wait()
+	return done
+}
+
 func TestAcquireSessionCancelPreservesPeerRequest(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		dialer := newSupervisorTestDialer()
@@ -129,21 +139,12 @@ func TestAcquireSessionCancelPreservesPeerRequest(t *testing.T) {
 		if conn != peer {
 			t.Fatal("same policy should share a connection")
 		}
-		send := func(ctx context.Context, client *WsConn, ip string) <-chan supervisorTestRequestResult {
-			t.Helper()
-			done := make(chan supervisorTestRequestResult, 1)
-			go func() {
-				response, err := client.RequestMessage(ctx, ip)
-				done <- supervisorTestRequestResult{response: response, err: err}
-			}()
-			synctest.Wait()
-			requireSupervisorWrite(t, wire, websocket.TextMessage, ip)
-			return done
-		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		first := send(ctx, conn, "203.0.113.42")
-		second := send(t.Context(), peer, "203.0.113.43")
+		first := startSessionRequest(ctx, conn, "203.0.113.42")
+		requireSupervisorWrite(t, wire, websocket.TextMessage, "203.0.113.42")
+		second := startSessionRequest(t.Context(), peer, "203.0.113.43")
+		requireSupervisorWrite(t, wire, websocket.TextMessage, "203.0.113.43")
 		cancel()
 		synctest.Wait()
 		if got := <-first; !errors.Is(got.err, context.Canceled) {
@@ -159,6 +160,59 @@ func TestAcquireSessionCancelPreservesPeerRequest(t *testing.T) {
 			}
 		default:
 			t.Fatal("peer did not receive its response")
+		}
+	})
+}
+
+func TestAcquireSessionSameIPWaitsForFreshConnectionAfterCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		dialer := newSupervisorTestDialer()
+		defer installSupervisorTestDialer(dialer)()
+		oldHost := util.EnvHostPort
+		defer func() { util.EnvHostPort = oldHost }()
+		util.EnvHostPort = "192.0.2.1:443"
+		oldWire, newWire := newSupervisorTestWire(), newSupervisorTestWire()
+		dialer.results <- supervisorTestDialResult{wire: oldWire}
+		dialer.results <- supervisorTestDialResult{wire: newWire}
+		conn, release := AcquireSession(util.RequestGeoDNSPolicy("google"), "")
+		defer release()
+		synctest.Wait()
+
+		const ip = "203.0.113.42"
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		first := startSessionRequest(ctx, conn, ip)
+		requireSupervisorWrite(t, oldWire, websocket.TextMessage, ip)
+		second := startSessionRequest(t.Context(), conn, ip)
+		if len(oldWire.writes) != 0 {
+			t.Error("a second request for the same IP was written before the first completed")
+		}
+		cancel()
+		synctest.Wait()
+		if got := <-first; !errors.Is(got.err, context.Canceled) {
+			t.Fatalf("canceled request = %+v", got)
+		}
+		oldWire.reads <- supervisorTestRead{data: `{"ip":"203.0.113.42","asnumber":"STALE"}`}
+		synctest.Wait()
+		select {
+		case got := <-second:
+			t.Fatalf("second request completed on the old connection: %+v", got)
+		default:
+		}
+
+		time.Sleep(wsClientReconnectDelay)
+		synctest.Wait()
+		requireSupervisorWrite(t, newWire, websocket.TextMessage, ip)
+		const fresh = `{"ip":"203.0.113.42","asnumber":"FRESH"}`
+		newWire.reads <- supervisorTestRead{data: fresh}
+		synctest.Wait()
+		select {
+		case got := <-second:
+			if got.err != nil || got.response != fresh {
+				t.Fatalf("second request = %+v, want %s", got, fresh)
+			}
+		default:
+			t.Fatal("second request did not receive the fresh response")
 		}
 	})
 }
