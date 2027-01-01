@@ -424,7 +424,7 @@ func (t *TCPTracerIPv6) send(ctx context.Context, s *internal.TCPSpec, ttl, i in
 	// 将 TTL 编码到高 8 位；将索引 i 编码到低 24 位
 	seq := (ttl << 24) | (i & 0xFFFFFF)
 
-	SrcPort, err := t.ports.sourcePort(t.Config, t.SrcIP, TCPTrace)
+	SrcPort, err := t.ports.sourcePort(ctx, t.Config, t.SrcIP, TCPTrace)
 	if err != nil {
 		return err
 	}

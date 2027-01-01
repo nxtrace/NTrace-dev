@@ -394,7 +394,7 @@ func (t *UDPTracerIPv6) send(ctx context.Context, s *internal.UDPSpec, ttl, i in
 	// 将 TTL 编码到高 8 位；将索引 i 编码到低 8 位
 	seq := (ttl << 8) | (i & 0xFF)
 
-	SrcPort, err := t.ports.sourcePort(t.Config, t.SrcIP, UDPTrace)
+	SrcPort, err := t.ports.sourcePort(ctx, t.Config, t.SrcIP, UDPTrace)
 	if err != nil {
 		return err
 	}

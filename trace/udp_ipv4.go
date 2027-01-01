@@ -536,7 +536,7 @@ func (t *UDPTracer) send(ctx context.Context, s *internal.UDPSpec, ttl, i int) e
 	}
 	defer release()
 
-	srcPort, err := t.ports.sourcePort(t.Config, t.SrcIP, UDPTrace)
+	srcPort, err := t.ports.sourcePort(ctx, t.Config, t.SrcIP, UDPTrace)
 	if err != nil {
 		return err
 	}

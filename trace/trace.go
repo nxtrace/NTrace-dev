@@ -38,6 +38,7 @@ type Config struct {
 	SourceDevice     string
 	IsolateSource    bool // Deploy sessions own their source selection and reply matching.
 	flowReserved     bool
+	autoSrcPort      bool // Source selection may allocate a port before flow reservation.
 	FWMark           uint32
 	FWMarkSet        bool
 	BeginHop         int

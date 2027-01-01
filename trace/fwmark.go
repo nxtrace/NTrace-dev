@@ -82,6 +82,7 @@ func PrepareProbeSourceConfig(method Method, cfg Config) (Config, error) {
 			return cfg, wrapProbeSetupError(fmt.Errorf("probe route: cannot allocate source port"))
 		}
 		cfg.SrcPort = port
+		cfg.autoSrcPort = true
 	}
 	return cfg, nil
 }
@@ -112,15 +113,19 @@ func probeLocalIPPort(cfg Config, source net.IP, proto string) (net.IP, int) {
 		}
 		return util.LocalIPPort(cfg.DstIP, source, proto)
 	}
+	return bindProbePort(source, proto, 0)
+}
+
+func bindProbePort(source net.IP, proto string, port int) (net.IP, int) {
 	if strings.HasPrefix(proto, "tcp") {
-		conn, err := net.ListenTCP(proto, &net.TCPAddr{IP: source})
+		conn, err := net.ListenTCP(proto, &net.TCPAddr{IP: source, Port: port})
 		if err != nil {
 			return nil, -1
 		}
 		defer func() { _ = conn.Close() }()
 		return source, conn.Addr().(*net.TCPAddr).Port
 	}
-	conn, err := net.ListenUDP(proto, &net.UDPAddr{IP: source})
+	conn, err := net.ListenUDP(proto, &net.UDPAddr{IP: source, Port: port})
 	if err != nil {
 		return nil, -1
 	}

@@ -96,12 +96,76 @@ func TestSessionSourceIgnoresCLICacheAndPortFlag(t *testing.T) {
 	}
 }
 
+func TestProbeFlowReselectsConflictingPreallocatedPort(t *testing.T) {
+	oldRandom := util.EnvRandomPort
+	util.EnvRandomPort = false
+	t.Cleanup(func() { util.EnvRandomPort = oldRandom })
+	cfg, err := PrepareProbeSourceConfig(UDPTrace, Config{
+		IsolateSource: true, SrcAddr: "127.0.0.1", DstIP: net.IPv4(127, 0, 0, 1), DstPort: 443, TOS: 184,
+	})
+	if err != nil || cfg.SrcPort <= 0 {
+		t.Fatalf("preallocated source port = %d, err = %v", cfg.SrcPort, err)
+	}
+	key := probeFlow{UDPTrace, cfg.DstIP.String(), cfg.DstPort, cfg.SrcPort}
+	release, busy := key.tryReserve()
+	if busy != nil {
+		t.Fatal("preallocated port already reserved")
+	}
+	defer release()
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	unlock, err := cfg.reserveProbeFlow(ctx, UDPTrace)
+	if err != nil || unlock == nil {
+		t.Fatalf("failed to reselect automatic source port: %v", err)
+	}
+	defer unlock()
+	if cfg.SrcPort <= 0 || cfg.SrcPort == key.srcPort {
+		t.Fatalf("selected port = %d, conflicting port = %d", cfg.SrcPort, key.srcPort)
+	}
+}
+
+func TestProbeFlowDynamicPortSkipsReservedAndBound(t *testing.T) {
+	ip := net.IPv4(127, 0, 0, 1)
+	var bound *net.UDPConn
+	for port := 49153; port < 49153+16; port++ {
+		conn, err := net.ListenUDP("udp4", &net.UDPAddr{IP: ip, Port: port})
+		if err == nil {
+			bound = conn
+			break
+		}
+	}
+	if bound == nil {
+		t.Skip("no available UDP loopback port in test range")
+	}
+	defer func() { _ = bound.Close() }()
+	start := bound.LocalAddr().(*net.UDPAddr).Port - 1
+	key := probeFlow{UDPTrace, ip.String(), 443, start}
+	unlock, busy := key.tryReserve()
+	if busy != nil {
+		t.Fatal("starting port already reserved")
+	}
+	defer unlock()
+	port, release, err := key.reserveDynamicPort(t.Context(), ip, start)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key.srcPort = port
+	_, reserved := activeProbeFlows.Load(key)
+	release()
+	if port < start+2 || port > 65535 || !reserved {
+		t.Fatalf("port = %d, reserved = %v, want a reservation after %d", port, reserved, start+1)
+	}
+	if _, held := activeProbeFlows.Load(key); held {
+		t.Fatalf("port %d still reserved after release", port)
+	}
+}
+
 func TestRandomPortReservedUntilTracerStops(t *testing.T) {
 	ip := net.IPv4(127, 0, 0, 1)
 	cfg := Config{IsolateSource: true, DstIP: ip, DstPort: 443, SrcPort: -1}
 	for _, method := range []Method{TCPTrace, UDPTrace} {
 		var ports probePorts
-		port, err := ports.sourcePort(cfg, ip, method)
+		port, err := ports.sourcePort(t.Context(), cfg, ip, method)
 		if err != nil {
 			t.Fatal(err)
 		}
